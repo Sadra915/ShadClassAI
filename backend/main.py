@@ -100,7 +100,7 @@ def create_shad(payload: SessionPayload):
     try:
         from maxrubika import Shad
         return Shad(string_session=payload.string_session, password=payload.password or None,
-                    platform="web", api_version=6, show_welcome=False)
+                    platform="shad_web", api_version=6, show_welcome=False)
     except Exception as exc:
         raise HTTPException(400, "ساخت نشست شاد ناموفق بود: " + type(exc).__name__)
 
@@ -166,25 +166,42 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
     session_path=f"/tmp/shadclass-auth-{challenge_id}.session"
     try:
         from maxrubika import Shad
-        client=Shad(session=session_path, platform="web", api_version=6, show_welcome=False)
+        client=Shad(session=session_path, platform="shad_web", api_version=6, show_welcome=False, as_dict=False)
         def request_code():
             if data.pass_key:
                 return client.send_code(data.phone_number, pass_key=data.pass_key)
             return client.send_code(data.phone_number)
-        result=await run_in_threadpool(request_code)
-        raw=plain(result)
-        code_hash=find_value(result, {"phonecodehash"})
-        public_key=find_value(result, {"publickey"})
-        if not code_hash:
-            code_hash=find_value(client, {"phonecodehash"})
-        if not public_key:
-            public_key=find_value(client, {"publickey"})
-        if not code_hash or not public_key:
+        # Normalize Persian/local phone formats the same way MAXRubika does.
+        phone = data.phone_number.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
+        phone = re.sub(r"[\s\-\.()\+]", "", phone)
+        if phone.startswith("00"): phone = phone[2:]
+        if phone.startswith("0"): phone = "98" + phone[1:]
+        elif phone.startswith("9") and not phone.startswith("98"): phone = "98" + phone
+        if not re.fullmatch(r"\d{7,15}", phone):
             try: client.disconnect()
             except Exception: pass
-            raise HTTPException(502, "شاد کد را درخواست کرد، اما اطلاعات مرحله ورود را از کتابخانه دریافت نکردیم. اتصال با StringSession را امتحان کن.")
-        pending_auth[challenge_id]={"client":client,"phone":data.phone_number,
-            "phone_code_hash":str(code_hash),"public_key":str(public_key),"created":time.time(),"user_id":user_id,"attempts":0}
+            raise HTTPException(400, "شماره تلفن معتبر نیست؛ با کد کشور وارد کن، مثل 98912…")
+        result=await run_in_threadpool(lambda: client.send_code(phone, pass_key=data.pass_key or None))
+        status = getattr(result, "status", None) if not isinstance(result, dict) else result.get("status")
+        if status == "SendPassKey":
+            try: client.disconnect()
+            except Exception: pass
+            raise HTTPException(400, "این حساب رمز دومرحله‌ای می‌خواهد؛ رمز دومرحله‌ای را وارد کن و دوباره درخواست کد بده.")
+        if status != "OK":
+            try: client.disconnect()
+            except Exception: pass
+            raise HTTPException(502, "شاد درخواست کد را نپذیرفت: " + str(status or "پاسخ نامشخص")[:80])
+        code_hash = getattr(result, "phone_code_hash", None) if not isinstance(result, dict) else result.get("phone_code_hash")
+        if not code_hash:
+            try: client.disconnect()
+            except Exception: pass
+            raise HTTPException(502, "شاد کد را فرستاد اما phone_code_hash برنگرداند.")
+        # MAXRubika generates the RSA key pair locally after sendCode.
+        from maxrubika.client.core.cipher import Cipher
+        public_key, private_key = Cipher.create_keys()
+        pending_auth[challenge_id]={"client":client,"phone":phone,
+            "phone_code_hash":str(code_hash),"public_key":str(public_key),"private_key":private_key,
+            "created":time.time(),"user_id":user_id,"attempts":0}
         return {"ok":True,"challenge_id":challenge_id,"message":"کد تأیید ارسال شد."}
     except HTTPException:
         raise
@@ -211,12 +228,35 @@ async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = 
         result=await run_in_threadpool(lambda: client.sign_in(
             phone_number=challenge["phone"], phone_code=data.phone_code,
             phone_code_hash=challenge["phone_code_hash"], public_key=challenge["public_key"]))
-        session_string=await run_in_threadpool(lambda: client.get_string_session(password=data.session_password))
-        me=await run_in_threadpool(lambda: plain(client.get_me()))
+        status = getattr(result, "status", None) if not isinstance(result, dict) else result.get("status")
+        if status != "OK":
+            if status == "CodeIsInvalid":
+                raise HTTPException(400, "کد تأیید اشتباه است؛ دوباره بررسی کن.")
+            raise HTTPException(400, "ورود شاد ناموفق بود: " + str(status or "پاسخ نامشخص")[:80])
+        encrypted_auth = getattr(result, "auth", None) if not isinstance(result, dict) else result.get("auth")
+        guid = getattr(result, "user_guid", None) if not isinstance(result, dict) else result.get("user_guid")
+        phone = getattr(result, "phone", None) if not isinstance(result, dict) else result.get("phone")
+        if not encrypted_auth or not guid:
+            raise HTTPException(502, "پاسخ ورود شاد ناقص بود.")
+        from maxrubika.client.core.cipher import Cipher
+        from Crypto.PublicKey import RSA
+        from Crypto.Signature import pkcs1_15
+        private_key = challenge["private_key"]
+        auth_value = Cipher.decrypt_RSA_OAEP(private_key, encrypted_auth)
+        client.key = Cipher.passphrase(auth_value)
+        client.auth = auth_value
+        client.decode_auth = Cipher.decode_auth(auth_value)
+        client.import_key = pkcs1_15.new(RSA.import_key(private_key.encode()))
+        client.guid = guid
+        client.session.insert(phone or challenge["phone"], auth_value, guid, client.user_agent, private_key)
+        me = await run_in_threadpool(lambda: plain(client.get_me()))
+        session_string = await run_in_threadpool(lambda: client.get_string_session(password=data.session_password))
         pending_auth.pop(data.challenge_id,None)
         try: client.disconnect()
         except Exception: pass
         return {"ok":True,"string_session":session_string,"me":me,"message":"اتصال حساب شاد موفق بود."}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(502, "تأیید کد شاد ناموفق بود: " + type(exc).__name__)
 
