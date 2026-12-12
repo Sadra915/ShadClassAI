@@ -13,8 +13,19 @@ PANEL_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
 PANEL_ACCESS_KEY = os.getenv("PANEL_ACCESS_KEY", "")
 PANEL_SESSION_SECRET = os.getenv("PANEL_SESSION_SECRET", "")
 PANEL_SESSION_TTL = 12 * 60 * 60
+# Shad's DC bootstrap can be slow from hosted regions. Keep attempts bounded.
+try:
+    SHAD_TIMEOUT = max(5.0, min(30.0, float(os.getenv("SHAD_TIMEOUT", "12"))))
+except (TypeError, ValueError):
+    SHAD_TIMEOUT = 12.0
+try:
+    SHAD_MAX_RETRIES = max(1, min(3, int(os.getenv("SHAD_MAX_RETRIES", "2"))))
+except (TypeError, ValueError):
+    SHAD_MAX_RETRIES = 2
+# Optional HTTP(S) proxy for environments that cannot directly reach Shad DCs.
+SHAD_PROXY = os.getenv("SHAD_PROXY") or None
 public_snapshot: dict[str, Any] = {"updated_at": None, "group_title": None, "group_id": None, "polls": []}
-app = FastAPI(title="ShadClass Shad Adapter", version="0.6.0")
+app = FastAPI(title="ShadClass Shad Adapter", version="0.6.1")
 app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentials=False,
                    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
 
@@ -144,7 +155,8 @@ def create_shad(payload: SessionPayload):
     try:
         from maxrubika import Shad
         return Shad(string_session=payload.string_session, password=payload.password or None,
-                    platform="shad_web", api_version=6, show_welcome=False)
+                    platform="shad_web", api_version=6, timeout=SHAD_TIMEOUT,
+                    max_retries=SHAD_MAX_RETRIES, proxy=SHAD_PROXY, show_welcome=False)
     except Exception as exc:
         raise HTTPException(400, "ساخت نشست شاد ناموفق بود: " + type(exc).__name__)
 
@@ -240,13 +252,12 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
             pending_auth.pop(key,None)
     challenge_id=uuid.uuid4().hex
     session_path=f"/tmp/shadclass-auth-{challenge_id}.session"
+    client = None
     try:
         from maxrubika import Shad
-        client=Shad(session=session_path, platform="shad_web", api_version=6, show_welcome=False, as_dict=False)
-        def request_code():
-            if data.pass_key:
-                return client.send_code(data.phone_number, pass_key=data.pass_key)
-            return client.send_code(data.phone_number)
+        client=Shad(session=session_path, platform="shad_web", api_version=6,
+                    timeout=SHAD_TIMEOUT, max_retries=SHAD_MAX_RETRIES,
+                    proxy=SHAD_PROXY, show_welcome=False, as_dict=False)
         # Normalize Persian/local phone formats the same way MAXRubika does.
         phone = data.phone_number.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
         phone = re.sub(r"[\s\-\.()\+]", "", phone)
@@ -254,23 +265,15 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
         if phone.startswith("0"): phone = "98" + phone[1:]
         elif phone.startswith("9") and not phone.startswith("98"): phone = "98" + phone
         if not re.fullmatch(r"\d{7,15}", phone):
-            try: await run_in_threadpool(client.disconnect)
-            except Exception: pass
             raise HTTPException(400, "شماره تلفن معتبر نیست؛ با کد کشور وارد کن، مثل 98912…")
         result=await run_in_threadpool(lambda: client.send_code(phone, pass_key=data.pass_key or None))
         status = getattr(result, "status", None) if not isinstance(result, dict) else result.get("status")
         if status == "SendPassKey":
-            try: await run_in_threadpool(client.disconnect)
-            except Exception: pass
             raise HTTPException(400, "این حساب رمز دومرحله‌ای می‌خواهد؛ رمز دومرحله‌ای را وارد کن و دوباره درخواست کد بده.")
         if status != "OK":
-            try: await run_in_threadpool(client.disconnect)
-            except Exception: pass
             raise HTTPException(502, "شاد درخواست کد را نپذیرفت: " + str(status or "پاسخ نامشخص")[:80])
         code_hash = getattr(result, "phone_code_hash", None) if not isinstance(result, dict) else result.get("phone_code_hash")
         if not code_hash:
-            try: await run_in_threadpool(client.disconnect)
-            except Exception: pass
             raise HTTPException(502, "شاد کد را فرستاد اما phone_code_hash برنگرداند.")
         # MAXRubika generates the RSA key pair locally after sendCode.
         from maxrubika.client.core.cipher import Cipher
@@ -282,7 +285,21 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(502, "ارسال کد شاد ناموفق بود: " + type(exc).__name__)
+        error_type = type(exc).__name__
+        if error_type in {"NetworkError", "TimeoutError", "ClientConnectorError", "ServerTimeoutError"}:
+            if SHAD_PROXY:
+                detail = "اتصال به سرورهای شاد از طریق پراکسی برقرار نشد؛ آدرس و دسترسی پراکسی را بررسی کن."
+            else:
+                detail = "سرور Render به دیتاسنتر شاد دسترسی مستقیم ندارد. برای اتصال، یک پراکسی HTTP(S) قابل‌دسترسی از Render را در متغیر امن SHAD_PROXY تنظیم کن."
+            raise HTTPException(503, detail)
+        raise HTTPException(502, "ارسال کد شاد ناموفق بود: " + error_type)
+    finally:
+        # Keep the temporary client open only while a verification challenge is active.
+        if client is not None and challenge_id not in pending_auth:
+            try:
+                await run_in_threadpool(client.disconnect)
+            except Exception:
+                pass
 
 @app.post("/api/shad/auth/verify-code")
 async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = Header(default=None)):
