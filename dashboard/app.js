@@ -12,7 +12,7 @@
   const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
     auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true, flowType: "pkce" }
   });
-  let user = null, recovery = false, shadSession = "", shadPassword = "", shadChallenge = "";
+  let user = null, recovery = false, shadSession = "", shadPassword = "", shadChallenge = "", renderPromise = null;
 
   function friendly(error) {
     const m = error && error.message ? error.message : String(error || "خطای ناشناخته");
@@ -78,6 +78,11 @@
     }
   }
   async function render() {
+    if (renderPromise) return renderPromise;
+    renderPromise = renderView();
+    try { return await renderPromise; } finally { renderPromise = null; }
+  }
+  async function renderView() {
     const { data, error } = await client.auth.getSession();
     if (error) throw error;
     user = data.session ? data.session.user : null;
