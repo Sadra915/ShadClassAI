@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
 PANEL_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
-app = FastAPI(title="ShadClass Shad Adapter", version="0.4.0")
+app = FastAPI(title="ShadClass Shad Adapter", version="0.5.0")
 app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentials=False,
                    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
 
@@ -150,7 +150,7 @@ def check_send_rate(user_id: str):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.4.0"}
+    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.5.0"}
 
 @app.post("/api/shad/auth/send-code")
 async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Header(default=None)):
