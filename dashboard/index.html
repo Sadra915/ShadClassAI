@@ -17,17 +17,13 @@
 <button id="refreshPublic" class="ghost">به‌روزرسانی وضعیت عمومی</button>
 </section>
 <section id="auth" class="panel auth">
-<h1>ورود به پنل</h1><p class="muted">ورود فقط برای دو حساب مالک مجاز است.</p>
+<h1>ورود به پنل</h1><p class="muted">ورود بدون رمز؛ لینک یک‌بارمصرف فقط برای دو ایمیل مالک ارسال می‌شود.</p>
 <label>ایمیل<input id="email" type="email" autocomplete="email" placeholder="name@example.com"></label>
-<label>رمز عبور<input id="password" type="password" autocomplete="current-password" placeholder="رمز حساب پنل"></label>
-<div class="actions"><button id="signin">ورود</button></div>
-<div class="actions"><button id="forgot" class="ghost">فراموشی رمز عبور</button></div>
+
+<div class="actions"><button id="signin">ارسال لینک ورود به ایمیل</button></div>
 <p id="authMsg" class="msg" aria-live="polite"></p>
 </section>
-<section id="recovery" class="panel auth hidden">
-<h2>تعیین رمز جدید</h2><label>رمز جدید<input id="newPassword" type="password" autocomplete="new-password"></label>
-<button id="setPassword">ثبت رمز جدید</button><p id="recoveryMsg" class="msg" aria-live="polite"></p>
-</section>
+
 <section id="app" class="hidden">
 <div class="welcome"><div><p class="eyebrow">داشبورد</p><h1>مدیریت کلاس و گروه‌ها</h1><p id="userEmail" class="muted"></p></div><span id="panelStatus" class="status">حساب پنل متصل</span></div>
 
