@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: shadclass-shad-adapter
+    runtime: python
+    plan: free
+    buildCommand: pip install -r shad_adapter/requirements.txt
+    startCommand: uvicorn shad_adapter.main:app --host 0.0.0.0 --port $PORT
+    autoDeploy: true
+    envVars:
+      - key: SUPABASE_URL
+        value: https://jtvwfwhrelsgdkrhnopt.supabase.co
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://shadclass-panel.onrender.com
