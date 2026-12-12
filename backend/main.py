@@ -1,29 +1,44 @@
-import os
+import os, re, time, uuid
+from datetime import datetime, timezone
+from collections import defaultdict
 from typing import Any
-import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
-ALLOWED_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
+PANEL_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
+app = FastAPI(title="ShadClass Shad Adapter", version="0.4.0")
+app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentials=False,
+                   allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
 
-app = FastAPI(title="ShadClass Shad Adapter", version="0.2.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[ALLOWED_ORIGIN],
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
-)
+# Login challenges are short-lived and kept in process memory only. No OTP or phone credentials are logged.
+pending_auth: dict[str, dict[str, Any]] = {}
+send_history: dict[str, list[float]] = defaultdict(list)
 
 class SessionPayload(BaseModel):
     string_session: str = Field(min_length=12, max_length=20000)
-    password: str = Field(min_length=1, max_length=500)
+    password: str = Field(default="", max_length=500)
+
+class PhoneCodePayload(BaseModel):
+    phone_number: str = Field(min_length=8, max_length=24)
+    pass_key: str = Field(default="", max_length=256)
+
+class VerifyCodePayload(BaseModel):
+    challenge_id: str = Field(min_length=20, max_length=64)
+    phone_code: str = Field(min_length=4, max_length=12)
+    session_password: str = Field(min_length=8, max_length=128)
 
 class MessagesPayload(SessionPayload):
-    group_id: str = Field(min_length=3, max_length=300)
+    group_id: str = Field(min_length=32, max_length=32)
+
+class SendMessagePayload(SessionPayload):
+    group_id: str = Field(min_length=32, max_length=32)
+    text: str = Field(min_length=1, max_length=4000)
+    schedule_at: str | None = None
+    confirmed: bool = False
 
 class VotePayload(SessionPayload):
     poll_id: str = Field(min_length=1, max_length=300)
@@ -32,26 +47,20 @@ class VotePayload(SessionPayload):
 
 async def require_user(authorization: str | None):
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "ورود پنل منقضی شده است.")
+        raise HTTPException(401, "ورود پنل معتبر نیست؛ دوباره وارد شو.")
     token = authorization.split(" ", 1)[1].strip()
     try:
+        import httpx
         async with httpx.AsyncClient(timeout=12) as client:
-            response = await client.get(
-                f"{SUPABASE_URL}/auth/v1/user",
-                headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {token}"},
-            )
+            response = await client.get(SUPABASE_URL + "/auth/v1/user",
+                headers={"apikey": SUPABASE_KEY, "Authorization": "Bearer " + token})
         if response.status_code != 200:
-            raise HTTPException(401, "نشست پنل معتبر نیست؛ دوباره وارد شو.")
+            raise HTTPException(401, "نشست پنل منقضی یا نامعتبر است؛ دوباره وارد شو.")
         return response.json().get("id")
-    except httpx.HTTPError:
-        raise HTTPException(503, "اعتبارسنجی حساب پنل موقتاً در دسترس نیست.")
-
-def shad_client(payload: SessionPayload):
-    try:
-        from maxrubika import Shad
-        return Shad(string_session=payload.string_session, password=payload.password, platform="web")
-    except Exception as exc:
-        raise HTTPException(400, f"ساخت اتصال شاد ناموفق بود: {type(exc).__name__}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "سرویس اعتبارسنجی حساب پنل موقتاً در دسترس نیست.")
 
 def plain(value: Any):
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -63,95 +72,194 @@ def plain(value: Any):
     for method in ("model_dump", "dict", "to_dict"):
         fn = getattr(value, method, None)
         if callable(fn):
-            try:
-                return plain(fn())
-            except Exception:
-                pass
+            try: return plain(fn())
+            except Exception: pass
     if hasattr(value, "__dict__"):
         return {str(k): plain(v) for k, v in vars(value).items() if not str(k).startswith("_")}
     return str(value)
 
-def disconnect(client):
-    try:
-        client.disconnect()
-    except Exception:
-        try:
-            close = getattr(client, "close", None)
-            if callable(close): close()
-        except Exception:
-            pass
+def find_value(obj: Any, keys: set[str], depth: int = 0):
+    if depth > 6 or obj is None: return None
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            normalized = str(key).lower().replace("_", "")
+            if normalized in keys and value not in (None, ""): return value
+        for value in obj.values():
+            found = find_value(value, keys, depth + 1)
+            if found not in (None, ""): return found
+    elif isinstance(obj, (list, tuple)):
+        for value in obj:
+            found = find_value(value, keys, depth + 1)
+            if found not in (None, ""): return found
+    elif hasattr(obj, "__dict__"):
+        return find_value(vars(obj), keys, depth + 1)
+    return None
 
-@app.get("/health")
-def health():
-    return {"ok": True, "adapter": "maxrubika", "version": "0.2.0"}
-
-@app.post("/api/shad/chats")
-async def chats(payload: SessionPayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
-    client = shad_client(payload)
+def create_shad(payload: SessionPayload):
     try:
-        raw = plain(client.get_chats(show_chat_guids=True))
-        guids = []
-        if isinstance(raw, dict):
-            guids = raw.get("chat_guids") or raw.get("guids") or []
-            if not guids and isinstance(raw.get("chats"), list):
-                guids = [x.get("chat_guid") or x.get("guid") or x.get("object_guid") for x in raw["chats"] if isinstance(x, dict)]
-        elif isinstance(raw, list):
-            guids = [x.get("chat_guid") or x.get("guid") or x.get("object_guid") if isinstance(x, dict) else x for x in raw]
-        group_ids = list(dict.fromkeys(str(g) for g in guids if g and str(g).startswith("g0")))
-        details = plain(client.get_abs_chats(group_ids)) if group_ids else []
-        detail_items = details if isinstance(details, list) else details.get("chats", details.get("data", [])) if isinstance(details, dict) else []
-        by_id = {}
-        for item in detail_items if isinstance(detail_items, list) else []:
-            if isinstance(item, dict):
-                gid = item.get("chat_guid") or item.get("guid") or item.get("object_guid")
-                if gid: by_id[str(gid)] = item
-        groups = [{"id": gid, "title": by_id.get(gid, {}).get("title") or by_id.get(gid, {}).get("name") or gid, "type": "group"} for gid in group_ids]
-        return {"ok": True, "chats": groups, "count": len(groups)}
+        from maxrubika import Shad
+        return Shad(string_session=payload.string_session, password=payload.password or None,
+                    platform="web", api_version=6, show_welcome=False)
+    except Exception as exc:
+        raise HTTPException(400, "ساخت نشست شاد ناموفق بود: " + type(exc).__name__)
+
+def with_shad(payload: SessionPayload, callback):
+    client = create_shad(payload)
+    try:
+        with client:
+            return callback(client)
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(502, f"گرفتن گروه‌ها از شاد ناموفق بود: {type(exc).__name__}")
-    finally:
-        disconnect(client)
+        # Keep response concise; never return payloads, OTPs, or credentials.
+        raise HTTPException(502, "عملیات شاد ناموفق بود: " + type(exc).__name__)
+
+def extract_groups(raw: Any):
+    records=[]
+    def walk(obj):
+        if isinstance(obj, dict):
+            guid = obj.get("chat_guid") or obj.get("object_guid") or obj.get("guid") or obj.get("peer_id")
+            if isinstance(guid, str) and guid.startswith("g0"):
+                records.append({"id": guid, "title": obj.get("title") or obj.get("name") or obj.get("chat_name") or guid})
+            for value in obj.values(): walk(value)
+        elif isinstance(obj, (list, tuple)):
+            for value in obj: walk(value)
+        elif isinstance(obj, str) and obj.startswith("g0") and len(obj) == 32:
+            records.append({"id":obj, "title":obj})
+    walk(raw)
+    seen=set(); result=[]
+    for item in records:
+        if item["id"] not in seen:
+            seen.add(item["id"]); result.append(item)
+    return result
+
+def check_send_rate(user_id: str):
+    now=time.time()
+    recent=[t for t in send_history[user_id] if now-t < 60]
+    if len(recent)>=5:
+        raise HTTPException(429, "برای جلوگیری از ارسال ناخواسته، سقف ۵ پیام در دقیقه فعال است.")
+    if recent and now-recent[-1] < 3:
+        raise HTTPException(429, "بین دو ارسال حداقل ۳ ثانیه فاصله بگذار.")
+    recent.append(now); send_history[user_id]=recent
+
+@app.get("/health")
+def health():
+    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.4.0"}
+
+@app.post("/api/shad/auth/send-code")
+async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Header(default=None)):
+    await require_user(authorization)
+    challenge_id=uuid.uuid4().hex
+    session_path=f"/tmp/shadclass-auth-{challenge_id}.session"
+    try:
+        from maxrubika import Shad
+        client=Shad(session=session_path, platform="web", api_version=6, show_welcome=False)
+        def request_code():
+            if data.pass_key:
+                return client.send_code(data.phone_number, pass_key=data.pass_key)
+            return client.send_code(data.phone_number)
+        result=await run_in_threadpool(request_code)
+        raw=plain(result)
+        code_hash=find_value(result, {"phonecodehash"})
+        public_key=find_value(result, {"publickey"})
+        if not code_hash:
+            code_hash=find_value(client, {"phonecodehash"})
+        if not public_key:
+            public_key=find_value(client, {"publickey"})
+        if not code_hash or not public_key:
+            try: client.disconnect()
+            except Exception: pass
+            raise HTTPException(502, "شاد کد را درخواست کرد، اما اطلاعات مرحله ورود را از کتابخانه دریافت نکردیم. اتصال با StringSession را امتحان کن.")
+        pending_auth[challenge_id]={"client":client,"phone":data.phone_number,
+            "phone_code_hash":str(code_hash),"public_key":str(public_key),"created":time.time()}
+        return {"ok":True,"challenge_id":challenge_id,"message":"کد تأیید ارسال شد."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "ارسال کد شاد ناموفق بود: " + type(exc).__name__)
+
+@app.post("/api/shad/auth/verify-code")
+async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = Header(default=None)):
+    await require_user(authorization)
+    challenge=pending_auth.get(data.challenge_id)
+    if not challenge or time.time()-challenge["created"]>600:
+        pending_auth.pop(data.challenge_id,None)
+        raise HTTPException(400, "درخواست ورود منقضی شده؛ دوباره کد بگیر.")
+    client=challenge["client"]
+    try:
+        result=await run_in_threadpool(lambda: client.sign_in(
+            phone_number=challenge["phone"], phone_code=data.phone_code,
+            phone_code_hash=challenge["phone_code_hash"], public_key=challenge["public_key"]))
+        session_string=await run_in_threadpool(lambda: client.get_string_session(password=data.session_password))
+        me=await run_in_threadpool(lambda: plain(client.get_me()))
+        pending_auth.pop(data.challenge_id,None)
+        try: client.disconnect()
+        except Exception: pass
+        return {"ok":True,"string_session":session_string,"me":me,"message":"اتصال حساب شاد موفق بود."}
+    except Exception as exc:
+        raise HTTPException(502, "تأیید کد شاد ناموفق بود: " + type(exc).__name__)
+
+@app.post("/api/shad/connect")
+async def shad_connect(data: SessionPayload, authorization: str | None = Header(default=None)):
+    await require_user(authorization)
+    def operation(client):
+        me=plain(client.get_me())
+        chats=plain(client.get_chats(show_chat_guids=True))
+        return {"me":me,"chats":extract_groups(chats)}
+    result=await run_in_threadpool(with_shad,data,operation)
+    return {"ok":True,"me":result["me"],"chats":result["chats"],"count":len(result["chats"])}
+
+@app.post("/api/shad/chats")
+async def shad_chats(data: SessionPayload, authorization: str | None = Header(default=None)):
+    await require_user(authorization)
+    chats=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_chats(show_chat_guids=True)))
+    groups=extract_groups(chats)
+    return {"ok":True,"chats":groups,"count":len(groups)}
 
 @app.post("/api/shad/messages")
-async def messages(payload: MessagesPayload, authorization: str | None = Header(default=None)):
+async def shad_messages(data: MessagesPayload, authorization: str | None = Header(default=None)):
     await require_user(authorization)
-    if not payload.group_id.startswith("g0"):
-        raise HTTPException(400, "شناسه گروه شاد معتبر نیست.")
-    client = shad_client(payload)
-    try:
-        result = client.get_messages(payload.group_id, types="poll")
-        return {"ok": True, "messages": plain(result)}
-    except Exception as exc:
-        raise HTTPException(502, f"دریافت نظرسنجی‌های گروه ناموفق بود: {type(exc).__name__}")
-    finally:
-        disconnect(client)
+    if not re.fullmatch(r"g0[A-Za-z0-9]{30}",data.group_id):
+        raise HTTPException(400,"شناسه گروه معتبر نیست.")
+    messages=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_messages(data.group_id)))
+    return {"ok":True,"messages":messages}
+
+@app.post("/api/shad/send")
+async def shad_send_message(data: SendMessagePayload, authorization: str | None = Header(default=None)):
+    user_id=await require_user(authorization)
+    if data.confirmed is not True:
+        raise HTTPException(400,"ارسال پیام نیازمند تأیید صریح است.")
+    if not re.fullmatch(r"g0[A-Za-z0-9]{30}",data.group_id):
+        raise HTTPException(400,"شناسه گروه معتبر نیست.")
+    check_send_rate(user_id)
+    schedule_time=None
+    if data.schedule_at:
+        try:
+            schedule_time=datetime.fromisoformat(data.schedule_at.replace("Z","+00:00"))
+            if schedule_time.tzinfo is None: raise ValueError()
+            if schedule_time <= datetime.now(timezone.utc): raise ValueError()
+            if (schedule_time-datetime.now(timezone.utc)).total_seconds()>30*24*3600:
+                raise HTTPException(400,"زمان‌بندی حداکثر تا ۳۰ روز آینده مجاز است.")
+        except HTTPException: raise
+        except Exception: raise HTTPException(400,"زمان ارسال باید یک تاریخ آینده معتبر باشد.")
+    def operation(client):
+        if schedule_time:
+            return plain(client.send_message(data.group_id,text=data.text,schedule_time=schedule_time))
+        return plain(client.send_message(data.group_id,text=data.text))
+    result=await run_in_threadpool(with_shad,data,operation)
+    return {"ok":True,"scheduled":bool(schedule_time),"result":result,
+            "message":"پیام برای زمان انتخابی ثبت شد." if schedule_time else "پیام ارسال شد."}
 
 @app.post("/api/shad/poll-status")
-async def poll_status(payload: SessionPayload, poll_id: str, authorization: str | None = Header(default=None)):
+async def shad_poll_status(data: SessionPayload, poll_id: str, authorization: str | None = Header(default=None)):
     await require_user(authorization)
-    if not poll_id or len(poll_id) > 300:
-        raise HTTPException(400, "شناسه نظرسنجی نامعتبر است.")
-    client = shad_client(payload)
-    try:
-        return {"ok": True, "poll": plain(client.get_poll_status(poll_id))}
-    except Exception as exc:
-        raise HTTPException(502, f"دریافت وضعیت نظرسنجی ناموفق بود: {type(exc).__name__}")
-    finally:
-        disconnect(client)
+    if not poll_id or len(poll_id)>300: raise HTTPException(400,"شناسه نظرسنجی نامعتبر است.")
+    result=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_poll_status(poll_id)))
+    return {"ok":True,"poll":result}
 
 @app.post("/api/shad/vote")
-async def vote(payload: VotePayload, authorization: str | None = Header(default=None)):
+async def shad_vote(data: VotePayload, authorization: str | None = Header(default=None)):
     await require_user(authorization)
-    if payload.confirmed is not True:
-        raise HTTPException(400, "برای رأی دادن باید اقدام را صریحاً تأیید کنی.")
-    client = shad_client(payload)
-    try:
-        result = client.vote_poll(payload.poll_id, selection_index=payload.selection_index)
-        return {"ok": True, "result": plain(result), "submitted": True}
-    except Exception as exc:
-        raise HTTPException(502, f"ثبت رأی توسط شاد ناموفق بود: {type(exc).__name__}")
-    finally:
-        disconnect(client)
+    if not data.confirmed: raise HTTPException(400,"ثبت رأی نیازمند تأیید صریح است.")
+    result=await run_in_threadpool(with_shad,data,lambda c: plain(c.vote_poll(data.poll_id,selection_index=data.selection_index)))
+    return {"ok":True,"result":result}
