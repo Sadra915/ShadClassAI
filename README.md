@@ -1,16 +1,24 @@
 # ShadClass AI
 
-A minimal attendance assistant for Shad groups.
+A minimal Persian-language attendance assistant dashboard for Shad groups.
 
-## Consent model
+## Current capabilities
+- Supabase email/password sign-up and sign-in.
+- Per-user selected Shad group and monitoring preference.
+- Per-user attendance event history.
+- Row-level security keeps student data isolated.
+- Responsive, lightweight web panel.
 
-- A student selects the Shad group to monitor.
-- The app detects attendance polls in that selected group.
-- The app must ask the student to confirm each individual vote.
-- The app may submit the **Present** vote only after explicit confirmation for that poll.
-- No automatic voting, standing consent, or pre-authorized unattended voting is supported.
-- If the student does not confirm, no vote is submitted.
+## Shad integration status
+No official, publicly verifiable Shad API for reading group polls and voting in existing polls has been confirmed. The dashboard therefore does not pretend to be connected. The adapter boundary is documented in `docs/shad-integration.md`; implement it only after an authorized API and its authentication flow are verified.
 
-## Backend
+## Attendance integrity
+A configured automation preference is not proof of physical attendance. Do not use the system to misrepresent attendance or bypass a school's attendance controls. The current dashboard stores preferences and events; it does not cast votes.
 
-Supabase stores per-user group preferences and attendance events with row-level security. Shad connectivity is not yet implemented; it requires a verified, authorized integration method.
+## Setup
+1. Open `dashboard/index.html` through a static host.
+2. Configure Supabase Auth email/password in the Supabase project.
+3. The public publishable key and project URL are configured in `dashboard/config.js`.
+4. Deploy the static site from the `dashboard` directory.
+
+Never put a Supabase service-role key, Shad password, OTP, or session token in frontend code.
