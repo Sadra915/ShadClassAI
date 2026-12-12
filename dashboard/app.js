@@ -20,7 +20,7 @@
   $("events").replaceChildren();
   if(eventError){$("events").textContent="خطا در دریافت رویدادها: "+friendly(eventError);return}
   if(!events?.length){$("events").textContent="هنوز رویدادی ثبت نشده است.";return}
-  for(const e of events){const el=document.createElement("div");el.className="event";el.textContent=(e.question||"نظرسنجی بدون عنوان")+" · "+(e.status||"pending")+" · "+new Date(e.detected_at).toLocaleString("fa-IR");$("events").append(el)}
+  const statusLabel={pending:"در انتظار بررسی",confirmed:"تأییدشده",dismissed:"ردشده"};for(const e of events){const el=document.createElement("div");el.className="event";el.textContent=(e.question||"رویداد بدون عنوان")+" · "+(statusLabel[e.status]||"نامشخص")+" · "+new Date(e.detected_at).toLocaleString("fa-IR");$("events").append(el)}
  }
  $("signin").onclick=async()=>{message("authMsg","در حال ورود…");const {error}=await client.auth.signInWithPassword({email:email(),password:$("password").value});message("authMsg",error?friendly(error):"ورود موفق");if(!error)await render()};
  $("signup").onclick=async()=>{const e=email(),p=$("password").value;if(!e||p.length<8){message("authMsg","ایمیل معتبر و رمز حداقل ۸ کاراکتری وارد کن.");return}message("authMsg","در حال ساخت حساب…");const {data,error}=await client.auth.signUp({email:e,password:p,options:{emailRedirectTo:siteUrl()}});if(error){message("authMsg",friendly(error));return}if(data.session){message("authMsg","حساب ساخته شد و وارد شدی.");await render()}else{message("authMsg","حساب ساخته شد. ایمیل تأیید را باز کن؛ بعد از تأیید به همین پنل برمی‌گردی. پوشه Spam را هم بررسی کن.");$("resend").classList.remove("hidden")}};
