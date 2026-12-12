@@ -133,6 +133,11 @@ def extract_groups(raw: Any):
             seen.add(item["id"]); result.append(item)
     return result
 
+def check_auth_rate(user_id: str):
+    now=time.time(); recent=[t for t in auth_send_history[user_id] if now-t<600]
+    if len(recent)>=3: raise HTTPException(429,"برای امنیت، حداکثر ۳ درخواست کد در ۱۰ دقیقه مجاز است.")
+    recent.append(now); auth_send_history[user_id]=recent
+
 def check_send_rate(user_id: str):
     now=time.time()
     recent=[t for t in send_history[user_id] if now-t < 60]
@@ -148,7 +153,14 @@ def health():
 
 @app.post("/api/shad/auth/send-code")
 async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    user_id=await require_user(authorization)
+    check_auth_rate(user_id)
+    # Expire old login attempts and close their temporary clients.
+    for key, old in list(pending_auth.items()):
+        if time.time()-old["created"]>600:
+            try: old["client"].disconnect()
+            except Exception: pass
+            pending_auth.pop(key,None)
     challenge_id=uuid.uuid4().hex
     session_path=f"/tmp/shadclass-auth-{challenge_id}.session"
     try:
@@ -171,7 +183,7 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
             except Exception: pass
             raise HTTPException(502, "شاد کد را درخواست کرد، اما اطلاعات مرحله ورود را از کتابخانه دریافت نکردیم. اتصال با StringSession را امتحان کن.")
         pending_auth[challenge_id]={"client":client,"phone":data.phone_number,
-            "phone_code_hash":str(code_hash),"public_key":str(public_key),"created":time.time()}
+            "phone_code_hash":str(code_hash),"public_key":str(public_key),"created":time.time(),"user_id":user_id,"attempts":0}
         return {"ok":True,"challenge_id":challenge_id,"message":"کد تأیید ارسال شد."}
     except HTTPException:
         raise
@@ -180,11 +192,19 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
 
 @app.post("/api/shad/auth/verify-code")
 async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    user_id=await require_user(authorization)
     challenge=pending_auth.get(data.challenge_id)
     if not challenge or time.time()-challenge["created"]>600:
         pending_auth.pop(data.challenge_id,None)
         raise HTTPException(400, "درخواست ورود منقضی شده؛ دوباره کد بگیر.")
+    if challenge["user_id"] != user_id:
+        raise HTTPException(403, "این درخواست ورود متعلق به حساب پنل دیگری است.")
+    challenge["attempts"] += 1
+    if challenge["attempts"] > 5:
+        pending_auth.pop(data.challenge_id,None)
+        try: challenge["client"].disconnect()
+        except Exception: pass
+        raise HTTPException(429, "تعداد تلاش کد بیش از حد شد؛ دوباره درخواست کد بده.")
     client=challenge["client"]
     try:
         result=await run_in_threadpool(lambda: client.sign_in(
