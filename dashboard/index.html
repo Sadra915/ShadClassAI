@@ -2,31 +2,91 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827">
-<title>ShadClass AI | پنل مدیریت</title><link rel="stylesheet" href="style.css?v=20261212.3">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script defer src="app.js?v=20261212.3"></script>
-</head><body>
-<header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>پنل مدیریت کلاس</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
+<title>ShadClass AI | پنل مدیریت</title>
+<link rel="stylesheet" href="style.css?v=20261212.4">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script><script defer src="app.js?v=20261212.4"></script>
+</head>
+<body>
+<header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>مدیریت هوشمند گروه‌های شاد</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
 <main>
-<section id="auth" class="panel auth"><h1>ورود به پنل</h1><p class="muted">برای مدیریت تنظیمات وارد شوید یا حساب بسازید.</p>
+<section id="auth" class="panel auth">
+<h1>ورود به پنل</h1><p class="muted">برای مدیریت گروه‌ها وارد حساب خود شو.</p>
 <label>ایمیل<input id="email" type="email" autocomplete="email" placeholder="name@example.com"></label>
-<label>رمز عبور<input id="password" type="password" autocomplete="current-password" placeholder="حداقل ۸ کاراکتر"></label>
+<label>رمز عبور<input id="password" type="password" autocomplete="current-password" placeholder="رمز حساب پنل"></label>
 <div class="actions"><button id="signin">ورود</button><button id="signup" class="secondary">ساخت حساب</button></div>
-<div class="actions"><button id="forgot" class="ghost">فراموشی رمز عبور</button><button id="resend" class="ghost hidden">ارسال دوباره ایمیل تأیید</button></div><p id="authMsg" class="msg" aria-live="polite"></p></section>
-<section id="recovery" class="panel auth hidden"><h2>تعیین رمز جدید</h2><label>رمز جدید<input id="newPassword" type="password" autocomplete="new-password" placeholder="حداقل ۸ کاراکتر"></label><button id="setPassword">ثبت رمز جدید</button><p id="recoveryMsg" class="msg"></p></section>
-<section id="app" class="hidden"><div class="welcome"><div><p class="eyebrow">داشبورد</p><h1>مدیریت تنظیمات</h1><p id="userEmail" class="muted"></p></div><span class="status">حساب متصل</span></div>
-<div class="grid"><article class="panel"><h2>تنظیمات گروه</h2><label>شناسه یا لینک گروه شاد<input id="groupId" placeholder="شناسه گروه را وارد کنید"></label><p class="hint">شناسه گروه ذخیره می‌شود؛ پایش زنده و ارسال رأی در این نسخه فعال نیست.</p><button id="save">ذخیره تنظیمات</button><p id="saveMsg" class="msg"></p></article>
-<article class="panel"><h2>وضعیت اتصال شاد</h2><div class="bigStatus"><span class="dot"></span><b>آماده اتصال آزمایشی</b></div>
-<label>String Session شاد<input id="shadSession" type="password" autocomplete="off" placeholder="نشست رمزگذاری‌شده شاد"></label>
-<label>رمز String Session<input id="shadSessionPassword" type="password" autocomplete="off" placeholder="رمز نشست"></label>
-<div class="actions"><button id="shadConnect">اتصال و دریافت گروه‌ها</button><button id="shadDisconnect" class="ghost">پاک‌کردن نشست</button></div>
-<label>انتخاب گروه از فهرست حساب شاد<select id="shadGroupSelect"><option value="">ابتدا به شاد وصل شو</option></select></label>
-<p class="hint">نشست فقط در حافظه همین صفحه می‌ماند و در دیتابیس یا localStorage ذخیره نمی‌شود. برای تست از حساب آزمایشی استفاده کن.</p>
-<div class="divider"></div><h3>گروه انتخاب‌شده</h3>
-<div class="actions"><button id="shadMessages" class="secondary">دریافت پیام‌های گروه</button></div>
+<div class="actions"><button id="forgot" class="ghost">فراموشی رمز عبور</button><button id="resend" class="ghost hidden">ارسال دوباره ایمیل تأیید</button></div>
+<p id="authMsg" class="msg" aria-live="polite"></p>
+</section>
+<section id="recovery" class="panel auth hidden">
+<h2>تعیین رمز جدید</h2><label>رمز جدید<input id="newPassword" type="password" autocomplete="new-password"></label>
+<button id="setPassword">ثبت رمز جدید</button><p id="recoveryMsg" class="msg" aria-live="polite"></p>
+</section>
+<section id="app" class="hidden">
+<div class="welcome"><div><p class="eyebrow">داشبورد</p><h1>مدیریت کلاس و گروه‌ها</h1><p id="userEmail" class="muted"></p></div><span id="panelStatus" class="status">حساب پنل متصل</span></div>
+
+<div class="grid">
+<article class="panel">
+<h2>۱. اتصال حساب شاد</h2>
+<p class="hint">ورود با شماره و کد تأیید شاد انجام می‌شود. رمز دومرحله‌ای فقط در صورت فعال بودن لازم است؛ رمز اصلی حساب یا کد را در چت نفرست.</p>
+<label>شماره تلفن حساب شاد<input id="shadPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+98…"></label>
+<label>رمز دومرحله‌ای (در صورت فعال بودن)<input id="shadPassKey" type="password" autocomplete="off"></label>
+<button id="shadSendCode">ارسال کد تأیید شاد</button>
+<div id="verifyShad" class="hidden">
+<div class="divider"></div>
+<label>کد ارسال‌شده به شاد<input id="shadOtp" inputmode="numeric" autocomplete="one-time-code" placeholder="کد تأیید"></label>
+<label>رمز دلخواه برای رمزگذاری نشست<input id="sessionPassword" type="password" autocomplete="new-password" placeholder="حداقل ۸ کاراکتر"></label>
+<button id="shadVerifyCode">تأیید کد و اتصال</button>
+</div>
+<p class="muted">اتصال مستقیم با StringSession رمزگذاری‌شده</p>
+<label>StringSession<input id="shadSession" type="password" autocomplete="off" placeholder="رشته نشست رمزگذاری‌شده"></label>
+<label>رمز رمزگشایی StringSession<input id="shadSessionPassword" type="password" autocomplete="off" placeholder="رمز انتخابی هنگام ساخت نشست"></label>
+<div class="actions"><button id="shadConnect">بررسی اتصال و دریافت گروه‌ها</button><button id="shadDisconnect" class="ghost">قطع اتصال</button></div>
+<p id="shadStatus" class="msg" aria-live="polite">هنوز حساب شاد متصل نشده است.</p>
+</article>
+
+<article class="panel">
+<h2>۲. انتخاب گروه</h2>
+<label>گروه‌های حساب شاد<select id="shadGroupSelect"><option value="">ابتدا حساب شاد را وصل کن</option></select></label>
+<label>شناسه گروه<input id="groupId" placeholder="پس از انتخاب گروه پر می‌شود"></label>
+<button id="save">ذخیره گروه انتخاب‌شده</button><p id="saveMsg" class="msg" aria-live="polite"></p>
+<div class="divider"></div>
+<h3>پیام‌های اخیر گروه</h3>
+<button id="shadMessages" class="secondary">دریافت پیام‌های اخیر</button>
+<pre id="shadOutput" class="events" aria-live="polite">هنوز پیامی دریافت نشده است.</pre>
+</article>
+</div>
+
+<article class="panel composer">
+<h2>۳. ارسال پیام به گروه</h2>
+<p class="muted">پیام فوری یا زمان‌بندی‌شده؛ زمان‌بندی روی خود شاد ثبت می‌شود و لازم نیست پنل باز بماند.</p>
+<label>متن پیام<textarea id="messageText" rows="4" maxlength="4000" placeholder="متن پیام را بنویس…"></textarea></label>
+<div class="templateRow"><span class="muted">متن آماده:</span><button class="ghost template" data-text="سلام، لطفاً اطلاعیه‌های جدید گروه را بررسی کنید.">اطلاعیه کوتاه</button><button class="ghost template" data-text="یادآوری: جلسه/کلاس طبق برنامه برگزار می‌شود.">یادآوری کلاس</button></div>
+<div class="grid composerGrid">
+<label>زمان ارسال (اختیاری)<input id="scheduleAt" type="datetime-local"></label>
+<label>منطقه زمانی دستگاه<input id="localZone" readonly></label>
+</div>
+<div class="actions"><button id="sendNow">ارسال همین لحظه</button><button id="scheduleMessage" class="secondary">ثبت زمان‌بندی</button></div>
+<p id="sendMsg" class="msg" aria-live="polite"></p>
+</article>
+
+<div class="grid">
+<article class="panel">
+<h2>۴. ابزار نظرسنجی</h2>
 <label>شناسه نظرسنجی<input id="pollId" placeholder="شناسه poll"></label>
 <label>شماره گزینه (از صفر)<input id="pollIndex" type="number" min="0" max="50" value="0"></label>
 <div class="actions"><button id="shadPollStatus" class="secondary">وضعیت نظرسنجی</button><button id="shadVote">ثبت رأی با تأیید من</button></div>
-<pre id="shadOutput" class="events" aria-live="polite">هنوز به شاد وصل نشده‌ای.</pre>
-<div class="divider"></div><h3>امنیت حساب</h3><p class="muted">API غیررسمی است؛ رمز ورود یا کد پیامکی را وارد نکن. فقط String Session رمزگذاری‌شده را در همین پنل آزمایشی استفاده کن.</p></article></div>
-<article class="panel history"><h2>رویدادهای حضور</h2><p class="muted">آخرین رویدادهای حساب شما</p><div id="events" class="events" aria-live="polite">در حال بارگذاری…</div></article></section>
-</main><footer>ShadClass AI · پنل مدیریت</footer></body></html>
+<p class="hint">ثبت رأی فقط با تأیید لحظه‌ای انجام می‌شود و نباید برای اعلام حضور غیرواقعی استفاده شود.</p>
+</article>
+<article class="panel">
+<h2>۵. امنیت و وضعیت</h2>
+<p class="hint">StringSession در این مرورگر فقط به شکل رمزگذاری‌شده نگهداری می‌شود. رمز آن ذخیره نمی‌شود. قطع اتصال، نشست ذخیره‌شده را نیز پاک می‌کند.</p>
+<div class="bigStatus"><span class="dot"></span><b id="connectionLabel">اتصال شاد برقرار نیست</b></div>
+<p class="muted">ارسال حداکثر ۵ پیام در دقیقه با فاصله حداقل ۳ ثانیه محدود شده است.</p>
+</article>
+</div>
+<article class="panel history"><h2>رویدادهای حضور</h2><p class="muted">آخرین رویدادهای حساب شما</p><div id="events" class="events" aria-live="polite">در حال بارگذاری…</div></article>
+</section>
+</main>
+<footer>ShadClass AI · پنل مدیریت</footer>
+</body></html>
