@@ -17,6 +17,7 @@ app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentia
 # Login challenges are short-lived and kept in process memory only. No OTP or phone credentials are logged.
 pending_auth: dict[str, dict[str, Any]] = {}
 send_history: dict[str, list[float]] = defaultdict(list)
+auth_send_history: dict[str, list[float]] = defaultdict(list)
 
 class SessionPayload(BaseModel):
     string_session: str = Field(min_length=12, max_length=20000)
