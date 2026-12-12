@@ -22,3 +22,9 @@ A configured automation preference is not proof of physical attendance. Do not u
 4. Deploy the static site from the `dashboard` directory.
 
 Never put a Supabase service-role key, Shad password, OTP, or session token in frontend code.
+
+## Deployment
+- Render static site: `https://shadclass-panel.onrender.com`
+- Production source: `main` branch, published from the `dashboard/` directory.
+- Git commits to `main` are configured to trigger automatic deployment on Render.
+- After a deployment, verify the live site before announcing the release.
