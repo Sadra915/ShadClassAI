@@ -1,51 +1,283 @@
-(function(){
- const cfg=window.SHADCLASS_CONFIG||{};
- const $=id=>document.getElementById(id);
- const client=window.supabase.createClient(cfg.supabaseUrl,cfg.supabasePublishableKey,{auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:true,flowType:"implicit"}});
- let user=null,recovery=false;
- const show=(id,on)=>$(id).classList.toggle("hidden",!on);
- const message=(id,text)=>$(id).textContent=text;
- const siteUrl=()=>window.location.origin+window.location.pathname;
- const email=()=>$("email").value.trim();
- function friendly(error){const m=error?.message||"خطای ناشناخته";if(/rate limit/i.test(m))return "تعداد درخواست‌ها زیاد شده؛ کمی بعد دوباره تلاش کن.";if(/invalid login/i.test(m))return "ایمیل یا رمز عبور اشتباه است.";if(/email not confirmed/i.test(m))return "ایمیل هنوز تأیید نشده؛ ایمیل تأیید را دوباره ارسال کن.";if(/redirect/i.test(m))return "آدرس بازگشت در تنظیمات Supabase مجاز نیست؛ URL پنل را در Redirect URLs اضافه کن.";return m}
- async function render(){
-  const {data:{session},error}=await client.auth.getSession();if(error)throw error;
-  user=session?.user||null;show("auth",!user);show("app",!!user);show("logout",!!user);show("recovery",recovery);
-  if(!user)return;
-  $("userEmail").textContent=user.email||"";
-  const {data,error:prefError}=await client.from("attendance_preferences").select("group_id,shad_connection_status").eq("user_id",user.id).maybeSingle();
-  if(prefError){message("saveMsg","خطا در خواندن تنظیمات: "+friendly(prefError));return}
-  $("groupId").value=data?.group_id||"";
-  const {data:events,error:eventError}=await client.from("attendance_events").select("question,status,detected_at").eq("user_id",user.id).order("detected_at",{ascending:false}).limit(15);
-  $("events").replaceChildren();
-  if(eventError){$("events").textContent="خطا در دریافت رویدادها: "+friendly(eventError);return}
-  if(!events?.length){$("events").textContent="هنوز رویدادی ثبت نشده است.";return}
-  const statusLabel={pending:"در انتظار بررسی",confirmed:"تأییدشده",dismissed:"ردشده"};for(const e of events){const el=document.createElement("div");el.className="event";el.textContent=(e.question||"رویداد بدون عنوان")+" · "+(statusLabel[e.status]||"نامشخص")+" · "+new Date(e.detected_at).toLocaleString("fa-IR");$("events").append(el)}
- }
- $("signin").onclick=async()=>{message("authMsg","در حال ورود…");const {error}=await client.auth.signInWithPassword({email:email(),password:$("password").value});message("authMsg",error?friendly(error):"ورود موفق");if(!error)await render()};
- $("signup").onclick=async()=>{const e=email(),p=$("password").value;if(!e||p.length<8){message("authMsg","ایمیل معتبر و رمز حداقل ۸ کاراکتری وارد کن.");return}message("authMsg","در حال ساخت حساب…");const {data,error}=await client.auth.signUp({email:e,password:p,options:{emailRedirectTo:siteUrl()}});if(error){message("authMsg",friendly(error));return}if(data.session){message("authMsg","حساب ساخته شد و وارد شدی.");await render()}else{message("authMsg","حساب ساخته شد. ایمیل تأیید را باز کن؛ بعد از تأیید به همین پنل برمی‌گردی. پوشه Spam را هم بررسی کن.");$("resend").classList.remove("hidden")}};
- $("resend").onclick=async()=>{if(!email()){message("authMsg","ابتدا ایمیل را وارد کن.");return}const {error}=await client.auth.resend({type:"signup",email:email(),options:{emailRedirectTo:siteUrl()}});message("authMsg",error?friendly(error):"ایمیل تأیید دوباره ارسال شد؛ Inbox و Spam را بررسی کن.")};
- $("forgot").onclick=async()=>{if(!email()){message("authMsg","ایمیل حساب را وارد کن.");return}const {error}=await client.auth.resetPasswordForEmail(email(),{redirectTo:siteUrl()});message("authMsg",error?friendly(error):"لینک بازیابی رمز ارسال شد. ایمیل را بررسی کن.")};
- $("setPassword").onclick=async()=>{const p=$("newPassword").value;if(p.length<8){message("recoveryMsg","رمز جدید باید حداقل ۸ کاراکتر باشد.");return}const {error}=await client.auth.updateUser({password:p});message("recoveryMsg",error?friendly(error):"رمز با موفقیت تغییر کرد.");if(!error){recovery=false;$("newPassword").value="";await render()}};
- $("logout").onclick=async()=>{await client.auth.signOut();user=null;recovery=false;await render()};
- $("save").onclick=async()=>{if(!user)return;const group=$("groupId").value.trim();if(group.length>200){message("saveMsg","شناسه گروه بیش از حد طولانی است.");return}const {error}=await client.from("attendance_preferences").upsert({user_id:user.id,group_id:group||null,auto_vote_enabled:false,shad_connection_status:"disconnected",updated_at:new Date().toISOString()},{onConflict:"user_id"});message("saveMsg",error? "ذخیره نشد: "+friendly(error):"تنظیمات ذخیره شد.")};
+(function () {
+  "use strict";
+  const cfg = window.SHADCLASS_CONFIG || {};
+  const $ = (id) => document.getElementById(id);
+  const message = (id, value) => { const el = $(id); if (el) el.textContent = value || ""; };
+  const show = (id, visible) => { const el = $(id); if (el) el.classList.toggle("hidden", !visible); };
+  const setBusy = (id, busy, label) => { const el = $(id); if (!el) return; el.disabled = busy; if (label) { if (busy) { el.dataset.oldLabel = el.textContent; el.textContent = label; } else if (el.dataset.oldLabel) { el.textContent = el.dataset.oldLabel; delete el.dataset.oldLabel; } } };
+  if (!window.supabase || !cfg.supabaseUrl || !cfg.supabasePublishableKey) {
+    message("authMsg", "تنظیمات اتصال پنل ناقص است. فایل config.js را بررسی کن.");
+    return;
+  }
+  const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
+    auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true, flowType: "pkce" }
+  });
+  let user = null, recovery = false, shadSession = "", shadPassword = "", shadChallenge = "";
 
- let shadSession="",shadSessionPassword="";
- const shadOut=(v)=>{const el=$("shadOutput");if(el)el.textContent=typeof v==="string"?v:JSON.stringify(v,null,2)};
- const shadPayload=()=>({string_session:shadSession,password:shadSessionPassword});
- async function shadCall(path,extra={}){
-  if(!shadSession||!shadSessionPassword)throw new Error("ابتدا نشست شاد را وارد و اتصال را برقرار کن.");
-  const {data:{session}}=await client.auth.getSession();if(!session?.access_token)throw new Error("نشست پنل معتبر نیست؛ دوباره وارد شو.");
-  const response=await fetch(cfg.shadApiUrl+path,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token},body:JSON.stringify({...shadPayload(),...extra})});
-  const data=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(data.detail||"خطای اتصال شاد");return data;
- }
- $("shadConnect").onclick=async()=>{shadSession=$("shadSession").value.trim();shadSessionPassword=$("shadSessionPassword").value;if(!shadSession||!shadSessionPassword){shadOut("String Session و رمز آن را وارد کن.");return}shadOut("در حال اتصال به شاد و دریافت گروه‌ها…");try{const data=await shadCall("/api/shad/chats");const select=$("shadGroupSelect");select.replaceChildren();const first=document.createElement("option");first.value="";first.textContent=data.chats?.length?"یک گروه انتخاب کن":"گروهی پیدا نشد";select.append(first);for(const group of (data.chats||[])){const option=document.createElement("option");option.value=group.id;option.textContent=group.title||group.id;select.append(option)}shadOut("تعداد گروه‌های پیدا شده: "+(data.count??data.chats?.length??0));}catch(e){shadOut("خطا: "+e.message)}};
- $("shadGroupSelect").onchange=()=>{$("groupId").value=$("shadGroupSelect").value};
- $("shadDisconnect").onclick=()=>{shadSession="";shadSessionPassword="";$("shadSession").value="";$("shadSessionPassword").value="";shadOut("نشست از حافظه صفحه پاک شد.")};
- $("shadMessages").onclick=async()=>{try{const group=$("groupId").value.trim();const data=await shadCall("/api/shad/messages",{group_id:group});shadOut(data.messages)}catch(e){shadOut("خطا: "+e.message)}};
- $("shadPollStatus").onclick=async()=>{try{const id=$("pollId").value.trim();const {data:{session}}=await client.auth.getSession();const response=await fetch(cfg.shadApiUrl+"/api/shad/poll-status?poll_id="+encodeURIComponent(id),{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token},body:JSON.stringify(shadPayload())});const data=await response.json();if(!response.ok)throw new Error(data.detail||"خطا");shadOut(data.poll)}catch(e){shadOut("خطا: "+e.message)}};
- $("shadVote").onclick=async()=>{if(!confirm("آیا مطمئنی می‌خواهی از حساب شاد خودت در این نظرسنجی رأی ثبت کنی؟"))return;try{const data=await shadCall("/api/shad/vote",{poll_id:$("pollId").value.trim(),selection_index:Number($("pollIndex").value),confirmed:true});shadOut(data.result)}catch(e){shadOut("خطا: "+e.message)}};
-\n client.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){recovery=true;show("recovery",true)}if(session){user=session.user;show("auth",false);show("app",true);show("logout",true);setTimeout(()=>render().catch(e=>message("saveMsg",friendly(e))),0)}else if(event==="SIGNED_OUT"){user=null;recovery=false;show("recovery",false);show("auth",true);show("app",false);show("logout",false)}});
- const hash=new URLSearchParams(location.hash.slice(1));if(hash.get("error_description"))message("authMsg",decodeURIComponent(hash.get("error_description").replace(/\+/g," ")));
- render().catch(e=>message("authMsg",friendly(e)));
+  function friendly(error) {
+    const m = error && error.message ? error.message : String(error || "خطای ناشناخته");
+    if (/invalid login|invalid credentials/i.test(m)) return "ایمیل یا رمز عبور پنل اشتباه است.";
+    if (/email not confirmed/i.test(m)) return "ایمیل هنوز تأیید نشده است؛ ایمیل را تأیید کن.";
+    if (/rate limit|too many requests/i.test(m)) return "درخواست‌ها زیاد شده؛ کمی بعد دوباره تلاش کن.";
+    if (/redirect/i.test(m)) return "آدرس بازگشت در تنظیمات Supabase مجاز نیست.";
+    if (/failed to fetch|networkerror/i.test(m)) return "ارتباط شبکه برقرار نشد؛ اینترنت و وضعیت سرویس را بررسی کن.";
+    return m;
+  }
+  async function getAccessToken() {
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    if (!data.session || !data.session.access_token) throw new Error("نشست پنل منقضی شده؛ دوباره وارد شو.");
+    return data.session.access_token;
+  }
+  async function api(path, payload, query) {
+    const token = await getAccessToken();
+    const url = cfg.shadApiUrl + path + (query || "");
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+        body: JSON.stringify(payload || {})
+      });
+    } catch (e) { throw new Error("ارتباط با سرور شاد برقرار نشد. آدرس بک‌اند یا اینترنت را بررسی کن."); }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || ("خطای سرور: " + response.status));
+    return data;
+  }
+  const currentCredentials = () => ({ string_session: shadSession, password: shadPassword });
+  function renderGroups(groups) {
+    const select = $("shadGroupSelect");
+    select.replaceChildren();
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = groups.length ? "یک گروه انتخاب کن" : "گروهی در این حساب پیدا نشد";
+    select.append(empty);
+    groups.forEach((g) => {
+      const o = document.createElement("option");
+      o.value = g.id;
+      o.textContent = g.title || g.id;
+      select.append(o);
+    });
+    const wanted = $("groupId").value.trim();
+    if (wanted && groups.some((g) => g.id === wanted)) select.value = wanted;
+    else if (groups.length === 1) { select.value = groups[0].id; $("groupId").value = groups[0].id; }
+  }
+  async function connectShad(session, password, persist) {
+    if (!session) throw new Error("StringSession را وارد کن یا با شماره و کد تأیید وارد شو.");
+    shadSession = session.trim();
+    shadPassword = password || "";
+    message("shadStatus", "در حال بررسی نشست و دریافت فهرست گروه‌ها…");
+    const result = await api("/api/shad/connect", currentCredentials());
+    renderGroups(result.chats || []);
+    $("connectionLabel").textContent = "شاد متصل: " + (result.count || 0) + " گروه";
+    message("shadStatus", "اتصال موفق؛ " + (result.count || 0) + " گروه پیدا شد.");
+    if (persist) {
+      localStorage.setItem("shadclass_encrypted_session", shadSession);
+      $("shadSession").value = shadSession;
+      $("shadSessionPassword").value = "";
+    }
+  }
+  async function render() {
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    user = data.session ? data.session.user : null;
+    show("auth", !user); show("app", !!user); show("logout", !!user); show("recovery", recovery);
+    if (!user) return;
+    $("userEmail").textContent = user.email || "";
+    const { data: pref, error: prefError } = await client.from("attendance_preferences")
+      .select("group_id,shad_connection_status").eq("user_id", user.id).maybeSingle();
+    if (prefError) { message("saveMsg", "خطا در خواندن تنظیمات: " + friendly(prefError)); return; }
+    if (pref && pref.group_id) $("groupId").value = pref.group_id;
+    const { data: events, error: eventsError } = await client.from("attendance_events")
+      .select("question,status,detected_at").eq("user_id", user.id).order("detected_at", { ascending: false }).limit(15);
+    $("events").replaceChildren();
+    if (eventsError) { $("events").textContent = "خطا در دریافت رویدادها: " + friendly(eventsError); return; }
+    if (!events || !events.length) { $("events").textContent = "هنوز رویدادی ثبت نشده است."; }
+    else {
+      const labels = { pending: "در انتظار بررسی", confirmed: "تأییدشده", dismissed: "ردشده" };
+      events.forEach((e) => {
+        const node = document.createElement("div"); node.className = "event";
+        node.textContent = (e.question || "رویداد بدون عنوان") + " · " + (labels[e.status] || "نامشخص") + " · " + new Date(e.detected_at).toLocaleString("fa-IR");
+        $("events").append(node);
+      });
+    }
+  }
+
+  $("signin").onclick = async () => {
+    setBusy("signin", true, "در حال ورود…"); message("authMsg", "");
+    try {
+      const { error } = await client.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+      if (error) throw error;
+      await render();
+    } catch (e) { message("authMsg", friendly(e)); }
+    finally { setBusy("signin", false); }
+  };
+  $("signup").onclick = async () => {
+    const email = $("email").value.trim(), password = $("password").value;
+    if (!email || password.length < 8) { message("authMsg", "ایمیل معتبر و رمز حداقل ۸ کاراکتری وارد کن."); return; }
+    setBusy("signup", true, "در حال ساخت حساب…");
+    try {
+      const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+      if (error) throw error;
+      if (data.session) { message("authMsg", "حساب ساخته شد."); await render(); }
+      else { message("authMsg", "حساب ساخته شد؛ ایمیل تأیید را باز کن. پوشه Spam را هم بررسی کن."); show("resend", true); }
+    } catch (e) { message("authMsg", friendly(e)); }
+    finally { setBusy("signup", false); }
+  };
+  $("resend").onclick = async () => {
+    const email = $("email").value.trim();
+    if (!email) { message("authMsg", "ابتدا ایمیل را وارد کن."); return; }
+    const { error } = await client.auth.resend({ type: "signup", email, options: { emailRedirectTo: location.origin + location.pathname } });
+    message("authMsg", error ? friendly(error) : "ایمیل تأیید دوباره ارسال شد.");
+  };
+  $("forgot").onclick = async () => {
+    const email = $("email").value.trim();
+    if (!email) { message("authMsg", "ایمیل حساب را وارد کن."); return; }
+    const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    message("authMsg", error ? friendly(error) : "لینک بازیابی رمز ارسال شد؛ ایمیل را بررسی کن.");
+  };
+  $("setPassword").onclick = async () => {
+    const password = $("newPassword").value;
+    if (password.length < 8) { message("recoveryMsg", "رمز جدید باید حداقل ۸ کاراکتر باشد."); return; }
+    const { error } = await client.auth.updateUser({ password });
+    message("recoveryMsg", error ? friendly(error) : "رمز با موفقیت تغییر کرد.");
+    if (!error) { recovery = false; await render(); }
+  };
+  $("logout").onclick = async () => { await client.auth.signOut(); user = null; recovery = false; await render(); };
+  $("save").onclick = async () => {
+    if (!user) return;
+    const group = $("groupId").value.trim();
+    if (group && !/^g0[A-Za-z0-9]{30}$/.test(group)) { message("saveMsg", "شناسه گروه باید از فهرست گروه‌های شاد انتخاب شود."); return; }
+    const { error } = await client.from("attendance_preferences").upsert({
+      user_id: user.id, group_id: group || null, auto_vote_enabled: false,
+      shad_connection_status: shadSession ? "connected" : "disconnected", updated_at: new Date().toISOString()
+    }, { onConflict: "user_id" });
+    message("saveMsg", error ? "ذخیره نشد: " + friendly(error) : "گروه انتخاب‌شده ذخیره شد.");
+  };
+
+  $("shadSendCode").onclick = async () => {
+    setBusy("shadSendCode", true, "در حال درخواست کد…");
+    try {
+      const phone = $("shadPhone").value.trim();
+      if (!phone) throw new Error("شماره تلفن شاد را وارد کن.");
+      const result = await api("/api/shad/auth/send-code", { phone_number: phone, pass_key: $("shadPassKey").value });
+      shadChallenge = result.challenge_id;
+      show("verifyShad", true);
+      message("shadStatus", "کد تأیید ارسال شد؛ کد را در فرم پایین وارد کن.");
+    } catch (e) { message("shadStatus", friendly(e)); }
+    finally { setBusy("shadSendCode", false); }
+  };
+  $("shadVerifyCode").onclick = async () => {
+    setBusy("shadVerifyCode", true, "در حال تأیید…");
+    try {
+      if (!shadChallenge) throw new Error("ابتدا کد تأیید درخواست کن.");
+      const passphrase = $("sessionPassword").value;
+      if (passphrase.length < 8) throw new Error("برای رمزگذاری نشست، یک رمز دلخواه حداقل ۸ کاراکتری تعیین کن.");
+      const result = await api("/api/shad/auth/verify-code", {
+        challenge_id: shadChallenge, phone_code: $("shadOtp").value.trim(), session_password: passphrase
+      });
+      shadChallenge = "";
+      $("shadSessionPassword").value = passphrase;
+      await connectShad(result.string_session, passphrase, true);
+      show("verifyShad", false);
+    } catch (e) { message("shadStatus", friendly(e)); }
+    finally { setBusy("shadVerifyCode", false); }
+  };
+  $("shadConnect").onclick = async () => {
+    setBusy("shadConnect", true, "در حال اتصال…");
+    try {
+      const session = $("shadSession").value.trim() || localStorage.getItem("shadclass_encrypted_session") || "";
+      const password = $("shadSessionPassword").value;
+      await connectShad(session, password, true);
+    } catch (e) { message("shadStatus", friendly(e)); }
+    finally { setBusy("shadConnect", false); }
+  };
+  $("shadDisconnect").onclick = () => {
+    shadSession = ""; shadPassword = "";
+    localStorage.removeItem("shadclass_encrypted_session");
+    $("shadSession").value = ""; $("shadSessionPassword").value = "";
+    $("shadGroupSelect").replaceChildren(new Option("ابتدا حساب شاد را وصل کن", ""));
+    $("connectionLabel").textContent = "اتصال شاد برقرار نیست";
+    message("shadStatus", "نشست ذخیره‌شده از این مرورگر پاک شد.");
+  };
+  $("shadGroupSelect").onchange = () => { $("groupId").value = $("shadGroupSelect").value; };
+  $("shadMessages").onclick = async () => {
+    try {
+      const group = $("groupId").value.trim();
+      if (!group) throw new Error("ابتدا یک گروه انتخاب کن.");
+      const result = await api("/api/shad/messages", { ...currentCredentials(), group_id: group });
+      $("shadOutput").textContent = JSON.stringify(result.messages, null, 2);
+    } catch (e) { $("shadOutput").textContent = friendly(e); }
+  };
+
+  async function sendMessage(scheduled) {
+    const group = $("groupId").value.trim(), text = $("messageText").value.trim();
+    if (!group) throw new Error("ابتدا گروه مقصد را انتخاب کن.");
+    if (!text) throw new Error("متن پیام خالی است.");
+    let scheduleAt = null;
+    if (scheduled) {
+      const raw = $("scheduleAt").value;
+      if (!raw) throw new Error("زمان ارسال را انتخاب کن.");
+      const date = new Date(raw);
+      if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) throw new Error("زمان‌بندی باید در آینده باشد.");
+      scheduleAt = date.toISOString();
+    } else if ($("scheduleAt").value) {
+      // Immediate send ignores any value left in the schedule field.
+    }
+    const verb = scheduled ? "برای این زمان‌بندی" : "همین حالا";
+    if (!confirm("پیام به گروه انتخاب‌شده " + verb + " ارسال شود؟")) return;
+    const result = await api("/api/shad/send", {
+      ...currentCredentials(), group_id: group, text, schedule_at: scheduleAt, confirmed: true
+    });
+    message("sendMsg", result.message || "درخواست ارسال ثبت شد.");
+    if (!scheduled) $("messageText").value = "";
+  }
+  $("sendNow").onclick = async () => {
+    setBusy("sendNow", true, "در حال ارسال…");
+    try { await sendMessage(false); } catch (e) { message("sendMsg", friendly(e)); }
+    finally { setBusy("sendNow", false); }
+  };
+  $("scheduleMessage").onclick = async () => {
+    setBusy("scheduleMessage", true, "در حال زمان‌بندی…");
+    try { await sendMessage(true); } catch (e) { message("sendMsg", friendly(e)); }
+    finally { setBusy("scheduleMessage", false); }
+  };
+  document.querySelectorAll(".template").forEach((button) => {
+    button.addEventListener("click", () => { $("messageText").value = button.dataset.text || ""; });
+  });
+  $("localZone").value = Intl.DateTimeFormat().resolvedOptions().timeZone || "زمان محلی دستگاه";
+  const savedSession = localStorage.getItem("shadclass_encrypted_session");
+  if (savedSession) $("shadSession").value = savedSession;
+
+  $("shadPollStatus").onclick = async () => {
+    try {
+      const id = $("pollId").value.trim();
+      if (!id) throw new Error("شناسه نظرسنجی را وارد کن.");
+      const result = await api("/api/shad/poll-status?poll_id=" + encodeURIComponent(id), currentCredentials());
+      $("shadOutput").textContent = JSON.stringify(result.poll, null, 2);
+    } catch (e) { $("shadOutput").textContent = friendly(e); }
+  };
+  $("shadVote").onclick = async () => {
+    try {
+      if (!confirm("رأی از حساب خودت و با انتخابت ثبت شود؟")) return;
+      const result = await api("/api/shad/vote", {
+        ...currentCredentials(), poll_id: $("pollId").value.trim(),
+        selection_index: Number($("pollIndex").value), confirmed: true
+      });
+      $("shadOutput").textContent = JSON.stringify(result.result, null, 2);
+    } catch (e) { $("shadOutput").textContent = friendly(e); }
+  };
+
+  client.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY") { recovery = true; show("recovery", true); }
+    if (session) {
+      user = session.user; show("auth", false); show("app", true); show("logout", true);
+      setTimeout(() => render().catch((e) => message("saveMsg", friendly(e))), 0);
+    } else if (event === "SIGNED_OUT") {
+      user = null; recovery = false; show("recovery", false); show("auth", true); show("app", false); show("logout", false);
+    }
+  });
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("error_description")) message("authMsg", decodeURIComponent(hash.get("error_description").replace(/\+/g, " ")));
+  render().catch((e) => message("authMsg", friendly(e)));
 })();
