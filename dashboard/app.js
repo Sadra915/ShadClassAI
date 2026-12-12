@@ -12,12 +12,13 @@
   const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
     auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true, flowType: "pkce" }
   });
+  const OWNER_EMAILS = new Set(["sdratyrgryan@gmail.com", "mohammadrezasoleymani1387@gmail.com"]);
   let user = null, recovery = false, shadSession = "", shadPassword = "", shadChallenge = "", renderPromise = null;
 
   function friendly(error) {
     const m = error && error.message ? error.message : String(error || "خطای ناشناخته");
     if (/invalid login|invalid credentials/i.test(m)) return "ایمیل یا رمز عبور پنل اشتباه است.";
-    if (/email not confirmed/i.test(m)) return "ایمیل هنوز تأیید نشده است؛ ایمیل را تأیید کن.";
+    if (/email not confirmed/i.test(m)) return "تأیید ایمیل هنوز در تنظیمات Auth پروژه غیرفعال نشده است؛ تنظیمات Supabase را بررسی کن.";
     if (/rate limit|too many requests/i.test(m)) return "درخواست‌ها زیاد شده؛ کمی بعد دوباره تلاش کن.";
     if (/redirect/i.test(m)) return "آدرس بازگشت در تنظیمات Supabase مجاز نیست.";
     if (/failed to fetch|networkerror/i.test(m)) return "ارتباط شبکه برقرار نشد؛ اینترنت و وضعیت سرویس را بررسی کن.";
@@ -66,6 +67,7 @@
     if (!session) throw new Error("StringSession را وارد کن یا با شماره و کد تأیید وارد شو.");
     shadSession = session.trim();
     shadPassword = password || "";
+    if (!shadPassword) throw new Error("رمز نشست شاد را وارد کن؛ این رمز عمداً در مرورگر ذخیره نمی‌شود.");
     message("shadStatus", "در حال بررسی نشست و دریافت فهرست گروه‌ها…");
     const result = await api("/api/shad/connect", currentCredentials());
     renderGroups(result.chats || []);
@@ -95,6 +97,7 @@
   $("refreshPublic").onclick = refreshPublicSnapshot;
   function showPolls(polls) {
     const select=$("pollSelect"), option=$("pollOption");
+    window.__shadPolls = polls;
     select.replaceChildren(new Option(polls.length?"یک نظرسنجی انتخاب کن":"نظرسنجی پیدا نشد",""));
     polls.forEach(p=>select.append(new Option(p.question,p.poll_id)));
     select.onchange=()=>{
@@ -133,6 +136,10 @@
     const { data, error } = await client.auth.getSession();
     if (error) throw error;
     user = data.session ? data.session.user : null;
+    if (user && !OWNER_EMAILS.has((user.email || "").toLowerCase())) {
+      await client.auth.signOut(); user = null;
+      message("authMsg", "این ایمیل در فهرست دو مالک مجاز پروژه نیست.");
+    }
     show("auth", !user); show("app", !!user); show("logout", !!user); show("recovery", recovery);
     if (!user) return;
     $("userEmail").textContent = user.email || "";
@@ -158,29 +165,13 @@
   $("signin").onclick = async () => {
     setBusy("signin", true, "در حال ورود…"); message("authMsg", "");
     try {
-      const { error } = await client.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+      const email = $("email").value.trim().toLowerCase();
+      if (!OWNER_EMAILS.has(email)) throw new Error("فقط دو ایمیل مالک پروژه اجازه ورود دارند.");
+      const { error } = await client.auth.signInWithPassword({ email, password: $("password").value });
       if (error) throw error;
       await render();
     } catch (e) { message("authMsg", friendly(e)); }
     finally { setBusy("signin", false); }
-  };
-  $("signup").onclick = async () => {
-    const email = $("email").value.trim(), password = $("password").value;
-    if (!email || password.length < 8) { message("authMsg", "ایمیل معتبر و رمز حداقل ۸ کاراکتری وارد کن."); return; }
-    setBusy("signup", true, "در حال ساخت حساب…");
-    try {
-      const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
-      if (error) throw error;
-      if (data.session) { message("authMsg", "حساب ساخته شد."); await render(); }
-      else { message("authMsg", "حساب ساخته شد؛ ایمیل تأیید را باز کن. پوشه Spam را هم بررسی کن."); show("resend", true); }
-    } catch (e) { message("authMsg", friendly(e)); }
-    finally { setBusy("signup", false); }
-  };
-  $("resend").onclick = async () => {
-    const email = $("email").value.trim();
-    if (!email) { message("authMsg", "ابتدا ایمیل را وارد کن."); return; }
-    const { error } = await client.auth.resend({ type: "signup", email, options: { emailRedirectTo: location.origin + location.pathname } });
-    message("authMsg", error ? friendly(error) : "ایمیل تأیید دوباره ارسال شد.");
   };
   $("forgot").onclick = async () => {
     const email = $("email").value.trim();
@@ -240,6 +231,7 @@
     try {
       const session = $("shadSession").value.trim() || localStorage.getItem("shadclass_encrypted_session") || "";
       const password = $("shadSessionPassword").value;
+      if (session && !password) throw new Error("نشست ذخیره شده است؛ رمز رمزگذاری نشست را دوباره وارد کن.");
       await connectShad(session, password, true);
     } catch (e) { message("shadStatus", friendly(e)); }
     finally { setBusy("shadConnect", false); }
@@ -312,11 +304,21 @@
   $("shadVote").onclick = async () => {
     try {
       if (!confirm("رأی از حساب خودت و با انتخابت ثبت شود؟")) return;
+      const poll = (window.__shadPolls || []).find(p => p.poll_id === $("pollId").value.trim());
+      const pollQuestion = poll ? poll.question : "نظرسنجی شاد";
+      const pollOptions = poll ? poll.options : [];
+      const chosenOption = $("pollOption").selectedOptions[0]?.textContent || "";
       const result = await api("/api/shad/vote", {
         ...currentCredentials(), poll_id: $("pollId").value.trim(),
         selection_index: Number($("pollIndex").value), confirmed: true
       });
       $("shadOutput").textContent = JSON.stringify(result.result, null, 2);
+      const { error: eventError } = await client.from("attendance_events").insert({
+        external_poll_id: $("pollId").value.trim(), group_id: $("groupId").value.trim(),
+        question: pollQuestion + (chosenOption ? " — " + chosenOption : ""),
+        options: pollOptions, status: "confirmed", confirmed_at: new Date().toISOString(), user_id: user.id
+      });
+      if (eventError) message("pollMsg", "رأی ثبت شد؛ اما ذخیره تاریخچه ناموفق بود: " + friendly(eventError));
       const {data: snapshot} = await client.from("public_panel_snapshot").select("polls").eq("id",1).maybeSingle();
       if(snapshot && Array.isArray(snapshot.polls)) {
         const chosen=$("pollOption").selectedOptions[0]?.textContent || "";
@@ -331,6 +333,7 @@
   client.auth.onAuthStateChange((event, session) => {
     if (event === "PASSWORD_RECOVERY") { recovery = true; show("recovery", true); }
     if (session) {
+      if (!OWNER_EMAILS.has((session.user.email || "").toLowerCase())) { client.auth.signOut(); return; }
       user = session.user; show("auth", false); show("app", true); show("logout", true);
       setTimeout(() => render().catch((e) => message("saveMsg", friendly(e))), 0);
     } else if (event === "SIGNED_OUT") {
