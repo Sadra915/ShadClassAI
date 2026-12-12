@@ -2,8 +2,8 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827">
-<title>ShadClass AI | پنل مدیریت</title><link rel="stylesheet" href="style.css">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script defer src="app.js"></script>
+<title>ShadClass AI | پنل مدیریت</title><link rel="stylesheet" href="style.css?v=20261212.2">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script defer src="app.js?v=20261212.2"></script>
 </head><body>
 <header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>پنل مدیریت کلاس</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
 <main>
@@ -16,5 +16,5 @@
 <section id="app" class="hidden"><div class="welcome"><div><p class="eyebrow">داشبورد</p><h1>مدیریت تنظیمات</h1><p id="userEmail" class="muted"></p></div><span class="status">حساب متصل</span></div>
 <div class="grid"><article class="panel"><h2>تنظیمات گروه</h2><label>شناسه یا لینک گروه شاد<input id="groupId" placeholder="شناسه گروه را وارد کنید"></label><p class="hint">شناسه گروه ذخیره می‌شود؛ پایش زنده و ارسال رأی در این نسخه فعال نیست.</p><button id="save">ذخیره تنظیمات</button><p id="saveMsg" class="msg"></p></article>
 <article class="panel"><h2>وضعیت اتصال شاد</h2><div class="bigStatus"><span class="dot"></span><b>متصل نشده</b></div><p class="muted">اتصال رسمی و قابل‌تأیید برای خواندن نظرسنجی‌های گروه و رأی‌دادن در نظرسنجی موجود تأیید نشده است. رمز، کد یک‌بارمصرف یا نشست شاد را وارد نکنید.</p><div class="divider"></div><h3>امنیت حساب</h3><p class="muted">اطلاعات هر کاربر با RLS جدا شده است.</p></article></div>
-<article class="panel history"><h2>رویدادهای حضور</h2><p class="muted">آخرین رویدادهای حساب شما</p><div id="events" class="events">در حال بارگذاری…</div></article></section>
-</main><footer>ShadClass AI · نسخه اولیه</footer></body></html>
+<article class="panel history"><h2>رویدادهای حضور</h2><p class="muted">آخرین رویدادهای حساب شما</p><div id="events" class="events" aria-live="polite">در حال بارگذاری…</div></article></section>
+</main><footer>ShadClass AI · پنل مدیریت</footer></body></html>
