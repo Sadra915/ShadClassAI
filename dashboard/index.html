@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101827"><title>ShadClass AI | پنل مدیریت</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>پنل مدیریت کلاس</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
+<main>
+<section id="auth" class="panel auth">
+  <h1>ورود به پنل</h1><p class="muted">برای مدیریت تنظیمات حساب وارد شوید یا حساب بسازید.</p>
+  <label>ایمیل<input id="email" type="email" autocomplete="email" placeholder="name@example.com"></label>
+  <label>رمز عبور<input id="password" type="password" autocomplete="current-password" placeholder="حداقل ۶ کاراکتر"></label>
+  <div class="actions"><button id="signin">ورود</button><button id="signup" class="secondary">ساخت حساب</button></div>
+  <p id="authMsg" class="msg"></p>
+</section>
+<section id="app" class="hidden">
+  <div class="welcome"><div><p class="eyebrow">داشبورد</p><h1>مدیریت تنظیمات</h1><p id="userEmail" class="muted"></p></div><span class="status">حساب متصل</span></div>
+  <div class="grid">
+    <article class="panel"><h2>تنظیمات گروه</h2>
+      <label>شناسه یا لینک گروه شاد<input id="groupId" placeholder="شناسه گروه را وارد کنید"></label>
+      <label class="check"><input id="autoVote" type="checkbox"><span>فعال‌سازی پایش خودکار گروه</span></label>
+      <p class="hint">این گزینه فقط ترجیح شما را ذخیره می‌کند؛ در نسخه فعلی هیچ رأیی در شاد ثبت نمی‌شود و اتصال شاد هنوز تأیید نشده است.</p>
+      <button id="save">ذخیره تنظیمات</button><p id="saveMsg" class="msg"></p>
+    </article>
+    <article class="panel"><h2>وضعیت اتصال شاد</h2><div class="bigStatus"><span class="dot"></span><b>متصل نشده</b></div><p class="muted">برای اتصال واقعی باید API مجاز و روش احراز هویت قابل‌تأیید در دسترس باشد. رمز، کد یک‌بارمصرف یا نشست حساب را در این پنل وارد نکنید.</p><div class="divider"></div><h3>امنیت حساب</h3><p class="muted">اطلاعات هر کاربر با سیاست‌های RLS از کاربران دیگر جدا شده است.</p></article>
+  </div>
+  <article class="panel history"><h2>رویدادهای حضور</h2><p class="muted">آخرین رویدادهای ثبت‌شده برای حساب شما</p><div id="events" class="events">در حال بارگذاری…</div></article>
+</section>
+<div id="toast" role="status" class="toast"></div>
+</main><footer>ShadClass AI · نسخه اولیه</footer>
+</body></html>
