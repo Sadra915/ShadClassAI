@@ -10,6 +10,8 @@ from starlette.concurrency import run_in_threadpool
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
 PANEL_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
+PANEL_OWNER_USER_ID = os.getenv("PANEL_OWNER_USER_ID", "").strip()
+public_snapshot: dict[str, Any] = {"updated_at": None, "group_title": None, "group_id": None, "polls": []}
 app = FastAPI(title="ShadClass Shad Adapter", version="0.5.1")
 app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentials=False,
                    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
@@ -62,6 +64,14 @@ async def require_user(authorization: str | None):
         raise
     except Exception:
         raise HTTPException(503, "سرویس اعتبارسنجی حساب پنل موقتاً در دسترس نیست.")
+
+async def require_owner(authorization: str | None):
+    user_id = await require_user(authorization)
+    if not PANEL_OWNER_USER_ID:
+        raise HTTPException(503, "مالک پنل هنوز در تنظیمات امن سرور تعیین نشده است.")
+    if user_id != PANEL_OWNER_USER_ID:
+        raise HTTPException(403, "فقط صاحب پنل اجازه انجام این عملیات را دارد.")
+    return user_id
 
 def plain(value: Any):
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -154,7 +164,7 @@ def health():
 
 @app.post("/api/shad/auth/send-code")
 async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Header(default=None)):
-    user_id=await require_user(authorization)
+    user_id=await require_owner(authorization)
     check_auth_rate(user_id)
     # Expire old login attempts and close their temporary clients.
     for key, old in list(pending_auth.items()):
@@ -210,7 +220,7 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
 
 @app.post("/api/shad/auth/verify-code")
 async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = Header(default=None)):
-    user_id=await require_user(authorization)
+    user_id=await require_owner(authorization)
     challenge=pending_auth.get(data.challenge_id)
     if not challenge or time.time()-challenge["created"]>600:
         pending_auth.pop(data.challenge_id,None)
@@ -262,7 +272,7 @@ async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = 
 
 @app.post("/api/shad/connect")
 async def shad_connect(data: SessionPayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    await require_owner(authorization)
     def operation(client):
         me=plain(client.get_me())
         chats=plain(client.get_chats(show_chat_guids=True))
@@ -272,14 +282,14 @@ async def shad_connect(data: SessionPayload, authorization: str | None = Header(
 
 @app.post("/api/shad/chats")
 async def shad_chats(data: SessionPayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    await require_owner(authorization)
     chats=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_chats(show_chat_guids=True)))
     groups=extract_groups(chats)
     return {"ok":True,"chats":groups,"count":len(groups)}
 
 @app.post("/api/shad/messages")
 async def shad_messages(data: MessagesPayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    await require_owner(authorization)
     if not re.fullmatch(r"g0[A-Za-z0-9]{30}",data.group_id):
         raise HTTPException(400,"شناسه گروه معتبر نیست.")
     messages=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_messages(data.group_id)))
@@ -287,7 +297,7 @@ async def shad_messages(data: MessagesPayload, authorization: str | None = Heade
 
 @app.post("/api/shad/send")
 async def shad_send_message(data: SendMessagePayload, authorization: str | None = Header(default=None)):
-    user_id=await require_user(authorization)
+    user_id=await require_owner(authorization)
     if data.confirmed is not True:
         raise HTTPException(400,"ارسال پیام نیازمند تأیید صریح است.")
     if not re.fullmatch(r"g0[A-Za-z0-9]{30}",data.group_id):
@@ -311,16 +321,69 @@ async def shad_send_message(data: SendMessagePayload, authorization: str | None 
     return {"ok":True,"scheduled":bool(schedule_time),"result":result,
             "message":"پیام برای زمان انتخابی ثبت شد." if schedule_time else "پیام ارسال شد."}
 
+
+def extract_polls(raw: Any):
+    found = []
+    def walk(obj):
+        if isinstance(obj, dict):
+            poll = obj.get("poll")
+            if poll is not None:
+                p = plain(poll)
+                poll_id = find_value(p, {"pollid", "id"})
+                question = find_value(p, {"question", "title", "text"})
+                options = find_value(p, {"options", "polloptions", "answers"})
+                if poll_id and question and isinstance(options, (list, tuple)):
+                    labels = []
+                    for option in options:
+                        label = option if isinstance(option, str) else find_value(option, {"text", "title", "label", "option"})
+                        if label is not None: labels.append(str(label))
+                    if labels:
+                        found.append({"poll_id": str(poll_id), "question": str(question),
+                                      "options": labels, "message_id": str(find_value(obj, {"messageid", "id"}) or "")})
+            for value in obj.values(): walk(value)
+        elif isinstance(obj, (list, tuple)):
+            for value in obj: walk(value)
+        elif hasattr(obj, "__dict__"):
+            walk(vars(obj))
+    walk(plain(raw))
+    seen = set(); result = []
+    for item in found:
+        if item["poll_id"] not in seen:
+            seen.add(item["poll_id"]); result.append(item)
+    return result
+
+@app.get("/api/public/snapshot")
+def get_public_snapshot():
+    # Deliberately excludes account identifiers, credentials, raw messages and session data.
+    return public_snapshot
+
+@app.post("/api/shad/polls")
+async def shad_polls(data: MessagesPayload, authorization: str | None = Header(default=None)):
+    await require_owner(authorization)
+    if not re.fullmatch(r"g0[A-Za-z0-9]{30}", data.group_id):
+        raise HTTPException(400, "شناسه گروه معتبر نیست.")
+    raw = await run_in_threadpool(with_shad, data,
+        lambda c: c.get_messages(data.group_id, types="poll"))
+    polls = extract_polls(raw)
+    public_snapshot.update({
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "group_id": data.group_id,
+        "group_title": data.group_id,
+        "polls": [{"poll_id": p["poll_id"], "question": p["question"], "options": p["options"]}
+                  for p in polls]
+    })
+    return {"ok": True, "polls": polls, "count": len(polls), "snapshot": public_snapshot}
+
 @app.post("/api/shad/poll-status")
 async def shad_poll_status(data: SessionPayload, poll_id: str, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    await require_owner(authorization)
     if not poll_id or len(poll_id)>300: raise HTTPException(400,"شناسه نظرسنجی نامعتبر است.")
     result=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_poll_status(poll_id)))
     return {"ok":True,"poll":result}
 
 @app.post("/api/shad/vote")
 async def shad_vote(data: VotePayload, authorization: str | None = Header(default=None)):
-    await require_user(authorization)
+    await require_owner(authorization)
     if not data.confirmed: raise HTTPException(400,"ثبت رأی نیازمند تأیید صریح است.")
     result=await run_in_threadpool(with_shad,data,lambda c: plain(c.vote_poll(data.poll_id,selection_index=data.selection_index)))
     return {"ok":True,"result":result}
