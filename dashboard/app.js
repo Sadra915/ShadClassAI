@@ -5,30 +5,27 @@
   const message = (id, value) => { const el = $(id); if (el) el.textContent = value || ""; };
   const show = (id, visible) => { const el = $(id); if (el) el.classList.toggle("hidden", !visible); };
   const setBusy = (id, busy, label) => { const el = $(id); if (!el) return; el.disabled = busy; if (label) { if (busy) { el.dataset.oldLabel = el.textContent; el.textContent = label; } else if (el.dataset.oldLabel) { el.textContent = el.dataset.oldLabel; delete el.dataset.oldLabel; } } };
-  if (!window.supabase || !cfg.supabaseUrl || !cfg.supabasePublishableKey) {
+  if (!window.supabase || !cfg.supabaseUrl || !cfg.supabasePublishableKey || !cfg.shadApiUrl) {
     message("authMsg", "تنظیمات اتصال پنل ناقص است. فایل config.js را بررسی کن.");
     return;
   }
   const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
-    auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true, flowType: "pkce" }
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false }
   });
-  const OWNER_EMAILS = new Set(["sdratyhshsrgryan@gmail.com", "mohammadrezasoleymani1387@gmail.com"]);
-  let user = null, shadSession = "", shadPassword = "", shadChallenge = "", renderPromise = null;
+  let accessToken = sessionStorage.getItem("shadclass_panel_token") || "";
+  let user = accessToken ? { id: "shared-owner" } : null;
+  let shadSession = "", shadPassword = "", shadChallenge = "", renderPromise = null;
 
   function friendly(error) {
     const m = error && error.message ? error.message : String(error || "خطای ناشناخته");
-    if (/invalid login|invalid credentials|otp_expired|token has expired/i.test(m)) return "لینک ورود نامعتبر یا منقضی شده است؛ دوباره لینک ورود بگیر.";
-    if (/email not confirmed/i.test(m)) return "تأیید ایمیل هنوز در تنظیمات Auth پروژه غیرفعال نشده است؛ تنظیمات Supabase را بررسی کن.";
+    if (/invalid login|invalid credentials|unauthorized/i.test(m)) return "کلید یا نشست ورود معتبر نیست؛ دوباره با کلید مشترک وارد شو.";
     if (/rate limit|too many requests/i.test(m)) return "درخواست‌ها زیاد شده؛ کمی بعد دوباره تلاش کن.";
-    if (/redirect/i.test(m)) return "آدرس بازگشت در تنظیمات Supabase مجاز نیست.";
     if (/failed to fetch|networkerror/i.test(m)) return "ارتباط شبکه برقرار نشد؛ اینترنت و وضعیت سرویس را بررسی کن.";
     return m;
   }
   async function getAccessToken() {
-    const { data, error } = await client.auth.getSession();
-    if (error) throw error;
-    if (!data.session || !data.session.access_token) throw new Error("نشست پنل منقضی شده؛ دوباره وارد شو.");
-    return data.session.access_token;
+    if (!accessToken) throw new Error("ابتدا با کلید مشترک وارد پنل شو.");
+    return accessToken;
   }
   async function api(path, payload, query) {
     const token = await getAccessToken();
@@ -44,6 +41,10 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || ("خطای سرور: " + response.status));
     return data;
+  }
+  async function panelData(action, data) {
+    const result = await api("/api/panel/data/" + encodeURIComponent(action), data || {});
+    return result.data;
   }
   const currentCredentials = () => ({ string_session: shadSession, password: shadPassword });
   function renderGroups(groups) {
@@ -114,12 +115,11 @@
       const group=$("groupId").value.trim(); if(!group) throw new Error("ابتدا گروه را انتخاب کن.");
       const result=await api("/api/shad/polls",{...currentCredentials(),group_id:group});
       showPolls(result.polls||[]);
-      const {error: publishError} = await client.from("public_panel_snapshot").update({
+      await panelData("update_snapshot", {
         group_id: group, group_title: $("shadGroupSelect").selectedOptions[0]?.textContent || group,
         polls: (result.polls||[]).map(p=>({poll_id:p.poll_id,question:p.question,options:p.options||[]})),
         updated_at: new Date().toISOString()
-      }).eq("id",1);
-      if(publishError) throw publishError;
+      });
       message("pollMsg",(result.count||0)+" نظرسنجی شناسایی و منتشر شد.");
       await refreshPublicSnapshot();
     } catch(e){message("pollMsg",friendly(e));}
@@ -133,26 +133,17 @@
     try { return await renderPromise; } finally { renderPromise = null; }
   }
   async function renderView() {
-    const { data, error } = await client.auth.getSession();
-    if (error) throw error;
-    user = data.session ? data.session.user : null;
-    if (user && !OWNER_EMAILS.has((user.email || "").toLowerCase())) {
-      await client.auth.signOut(); user = null;
-      message("authMsg", "این ایمیل در فهرست دو مالک مجاز پروژه نیست.");
-    }
+    user = accessToken ? { id: "shared-owner" } : null;
     show("auth", !user); show("app", !!user); show("logout", !!user);
     if (!user) return;
-    $("userEmail").textContent = user.email || "";
-    const { data: pref, error: prefError } = await client.from("attendance_preferences")
-      .select("group_id,shad_connection_status").eq("user_id", user.id).maybeSingle();
-    if (prefError) { message("saveMsg", "خطا در خواندن تنظیمات: " + friendly(prefError)); return; }
+    $("userEmail").textContent = "ورود با کلید مشترک مدیر";
+    const pref = await panelData("get_preferences", {});
     if (pref && pref.group_id) $("groupId").value = pref.group_id;
-    const { data: events, error: eventsError } = await client.from("attendance_events")
-      .select("question,status,detected_at").eq("user_id", user.id).order("detected_at", { ascending: false }).limit(15);
+    const events = await panelData("get_events", {});
     $("events").replaceChildren();
-    if (eventsError) { $("events").textContent = "خطا در دریافت رویدادها: " + friendly(eventsError); return; }
-    if (!events || !events.length) { $("events").textContent = "هنوز رویدادی ثبت نشده است."; }
-    else {
+    if (!events || !events.length) {
+      $("events").textContent = "هنوز رویدادی ثبت نشده است.";
+    } else {
       const labels = { pending: "در انتظار بررسی", confirmed: "تأییدشده", dismissed: "ردشده" };
       events.forEach((e) => {
         const node = document.createElement("div"); node.className = "event";
@@ -163,29 +154,42 @@
   }
 
   $("signin").onclick = async () => {
-    setBusy("signin", true, "در حال ارسال لینک…"); message("authMsg", "");
+    setBusy("signin", true, "در حال بررسی کلید…"); message("authMsg", "");
     try {
-      const email = $("email").value.trim().toLowerCase();
-      if (!OWNER_EMAILS.has(email)) throw new Error("فقط دو ایمیل مالک پروژه اجازه ورود دارند.");
-      const { error } = await client.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname }
+      const accessKey = $("accessKey").value;
+      if (!accessKey) throw new Error("کلید مشترک مدیر را وارد کن.");
+      const response = await fetch(cfg.shadApiUrl + "/api/panel/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ access_key: accessKey })
       });
-      if (error) throw error;
-      message("authMsg", "لینک ورود یک‌بارمصرف به ایمیل مالک ارسال شد. صندوق ورودی و پوشه Spam را بررسی کن.");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || "ورود ناموفق بود.");
+      accessToken = result.access_token;
+      sessionStorage.setItem("shadclass_panel_token", accessToken);
+      $("accessKey").value = "";
+      user = { id: "shared-owner" };
+      await render();
     } catch (e) { message("authMsg", friendly(e)); }
     finally { setBusy("signin", false); }
   };
-  $("logout").onclick = async () => { await client.auth.signOut(); user = null; await render(); };
+  $("logout").onclick = async () => {
+    accessToken = ""; user = null;
+    sessionStorage.removeItem("shadclass_panel_token");
+    await render();
+  };
   $("save").onclick = async () => {
     if (!user) return;
     const group = $("groupId").value.trim();
     if (group && !/^g0[A-Za-z0-9]{30}$/.test(group)) { message("saveMsg", "شناسه گروه باید از فهرست گروه‌های شاد انتخاب شود."); return; }
-    const { error } = await client.from("attendance_preferences").upsert({
-      user_id: user.id, group_id: group || null, auto_vote_enabled: false,
-      shad_connection_status: shadSession ? "connected" : "disconnected", updated_at: new Date().toISOString()
-    }, { onConflict: "user_id" });
-    message("saveMsg", error ? "ذخیره نشد: " + friendly(error) : "گروه انتخاب‌شده ذخیره شد.");
+    try {
+      await panelData("save_preferences", {
+        group_id: group || null,
+        auto_vote_enabled: false,
+        shad_connection_status: shadSession ? "connected" : "disconnected"
+      });
+      message("saveMsg", "گروه انتخاب‌شده ذخیره شد.");
+    } catch (e) { message("saveMsg", "ذخیره نشد: " + friendly(e)); }
   };
 
   $("shadSendCode").onclick = async () => {
@@ -303,33 +307,29 @@
         selection_index: Number($("pollIndex").value), confirmed: true
       });
       $("shadOutput").textContent = JSON.stringify(result.result, null, 2);
-      const { error: eventError } = await client.from("attendance_events").insert({
+      await panelData("insert_event", {
         external_poll_id: $("pollId").value.trim(), group_id: $("groupId").value.trim(),
         question: pollQuestion + (chosenOption ? " — " + chosenOption : ""),
-        options: pollOptions, status: "confirmed", confirmed_at: new Date().toISOString(), user_id: user.id
+        options: pollOptions, confirmed_at: new Date().toISOString()
       });
-      if (eventError) message("pollMsg", "رأی ثبت شد؛ اما ذخیره تاریخچه ناموفق بود: " + friendly(eventError));
-      const {data: snapshot} = await client.from("public_panel_snapshot").select("polls").eq("id",1).maybeSingle();
-      if(snapshot && Array.isArray(snapshot.polls)) {
-        const chosen=$("pollOption").selectedOptions[0]?.textContent || "";
-        const updated=snapshot.polls.map(p=>p.poll_id===$("pollId").value.trim()?{...p,vote_status:"رأی توسط صاحب پنل ثبت شد",selected_option:chosen}:p);
-        const {error: shareError}=await client.from("public_panel_snapshot").update({polls:updated,updated_at:new Date().toISOString()}).eq("id",1);
-        if(shareError) message("pollMsg","رأی ثبت شد؛ اما به‌روزرسانی وضعیت عمومی ناموفق بود.");
-        else {message("pollMsg","رأی ثبت و وضعیت مشترک به‌روزرسانی شد.");await refreshPublicSnapshot();}
+      const snapshot = await panelData("get_snapshot", {});
+      if (snapshot && Array.isArray(snapshot.polls)) {
+        const chosen = $("pollOption").selectedOptions[0]?.textContent || "";
+        const updated = snapshot.polls.map(p => p.poll_id === $("pollId").value.trim()
+          ? {...p, vote_status:"رأی توسط صاحب پنل ثبت شد", selected_option:chosen} : p);
+        await panelData("update_snapshot", {polls:updated});
+        message("pollMsg","رأی ثبت و وضعیت مشترک به‌روزرسانی شد.");
+        await refreshPublicSnapshot();
       }
     } catch (e) { $("shadOutput").textContent = friendly(e); }
   };
 
-  client.auth.onAuthStateChange((event, session) => {
-    if (session) {
-      if (!OWNER_EMAILS.has((session.user.email || "").toLowerCase())) { client.auth.signOut(); return; }
-      user = session.user; show("auth", false); show("app", true); show("logout", true);
-      setTimeout(() => render().catch((e) => message("saveMsg", friendly(e))), 0);
-    } else if (event === "SIGNED_OUT") {
-      user = null; show("auth", true); show("app", false); show("logout", false);
+  render().catch((e) => {
+    if (/نشست پنل منقضی|کلید|مجوز دسترسی امن/i.test(friendly(e))) {
+      accessToken = ""; user = null;
+      sessionStorage.removeItem("shadclass_panel_token");
+      show("auth", true); show("app", false); show("logout", false);
     }
+    message("authMsg", friendly(e));
   });
-  const hash = new URLSearchParams(location.hash.slice(1));
-  if (hash.get("error_description")) message("authMsg", decodeURIComponent(hash.get("error_description").replace(/\+/g, " ")));
-  render().catch((e) => message("authMsg", friendly(e)));
 })();

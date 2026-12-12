@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827">
 <title>ShadClass AI | پنل مدیریت</title>
-<link rel="stylesheet" href="style.css?v=20261212.9">
+<link rel="stylesheet" href="style.css?v=20261212.10">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js"></script><script defer src="app.js?v=20261212.9"></script>
+<script src="config.js"></script><script defer src="app.js?v=20261212.10"></script>
 </head>
 <body>
 <header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>مدیریت هوشمند گروه‌های شاد</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
@@ -17,10 +17,10 @@
 <button id="refreshPublic" class="ghost">به‌روزرسانی وضعیت عمومی</button>
 </section>
 <section id="auth" class="panel auth">
-<h1>ورود به پنل</h1><p class="muted">ورود بدون رمز عبور؛ لینک ورود فقط به ایمیل تأییدشده دو مالک ارسال می‌شود.</p>
-<label>ایمیل<input id="email" type="email" autocomplete="email" placeholder="name@example.com"></label>
+<h1>ورود به پنل</h1><p class="muted">هر دو مالک با یک کلید محرمانه مشترک وارد می‌شوند. کلید فقط روی سرور بررسی می‌شود.</p>
+<label>کلید مشترک مدیر<input id="accessKey" type="password" autocomplete="current-password" placeholder="کلید دسترسی مدیر"></label>
 
-<div class="actions"><button id="signin">ارسال لینک ورود به ایمیل</button></div>
+<div class="actions"><button id="signin">ورود امن به پنل</button></div>
 <p id="authMsg" class="msg" aria-live="polite"></p>
 </section>
 

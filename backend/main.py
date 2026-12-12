@@ -1,8 +1,8 @@
-import os, re, time, uuid
+import os, re, time, uuid, base64, hashlib, hmac, json
 from datetime import datetime, timezone
 from collections import defaultdict
 from typing import Any
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -10,9 +10,11 @@ from starlette.concurrency import run_in_threadpool
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
 PANEL_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
-PANEL_ADMIN_USER_IDS = {value.strip() for value in os.getenv("PANEL_ADMIN_USER_IDS", os.getenv("PANEL_OWNER_USER_ID", "")).split(",") if value.strip()}
+PANEL_ACCESS_KEY = os.getenv("PANEL_ACCESS_KEY", "")
+PANEL_SESSION_SECRET = os.getenv("PANEL_SESSION_SECRET", "")
+PANEL_SESSION_TTL = 12 * 60 * 60
 public_snapshot: dict[str, Any] = {"updated_at": None, "group_title": None, "group_id": None, "polls": []}
-app = FastAPI(title="ShadClass Shad Adapter", version="0.5.2")
+app = FastAPI(title="ShadClass Shad Adapter", version="0.6.0")
 app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentials=False,
                    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
 
@@ -48,30 +50,63 @@ class VotePayload(SessionPayload):
     selection_index: int = Field(ge=0, le=50)
     confirmed: bool = False
 
+def _b64url(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+def _issue_panel_token() -> str:
+    issued = int(time.time())
+    claims = {"sub": "shared-owner", "iat": issued, "exp": issued + PANEL_SESSION_TTL, "jti": uuid.uuid4().hex}
+    body = _b64url(json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    signature = hmac.new(PANEL_SESSION_SECRET.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest()
+    return body + "." + _b64url(signature)
+
+def _verify_panel_token(token: str) -> bool:
+    if not PANEL_SESSION_SECRET or not token or len(token) > 2048:
+        return False
+    try:
+        body, signature = token.split(".", 1)
+        expected = _b64url(hmac.new(PANEL_SESSION_SECRET.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest())
+        if not hmac.compare_digest(signature, expected):
+            return False
+        padded = body + "=" * (-len(body) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        now = int(time.time())
+        return claims.get("sub") == "shared-owner" and int(claims.get("exp", 0)) > now and int(claims.get("iat", 0)) <= now + 60
+    except Exception:
+        return False
+
 async def require_user(authorization: str | None):
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "ورود پنل معتبر نیست؛ دوباره وارد شو.")
+        raise HTTPException(401, "نشست پنل معتبر نیست؛ دوباره با کلید وارد شو.")
     token = authorization.split(" ", 1)[1].strip()
+    if not _verify_panel_token(token):
+        raise HTTPException(401, "نشست پنل منقضی یا نامعتبر است؛ دوباره با کلید وارد شو.")
+    return "shared-owner"
+
+async def require_owner(authorization: str | None):
+    return await require_user(authorization)
+
+async def panel_db_action(action: str, data: dict[str, Any] | None = None):
+    if not PANEL_ACCESS_KEY:
+        raise HTTPException(503, "کلید مشترک پنل در تنظیمات امن سرور ثبت نشده است.")
+    import httpx
     try:
-        import httpx
-        async with httpx.AsyncClient(timeout=12) as client:
-            response = await client.get(SUPABASE_URL + "/auth/v1/user",
-                headers={"apikey": SUPABASE_KEY, "Authorization": "Bearer " + token})
-        if response.status_code != 200:
-            raise HTTPException(401, "نشست پنل منقضی یا نامعتبر است؛ دوباره وارد شو.")
-        return response.json().get("id")
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                SUPABASE_URL + "/rest/v1/rpc/panel_admin_action",
+                headers={"apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY,
+                         "Content-Type": "application/json"},
+                json={"p_access_key": PANEL_ACCESS_KEY, "p_action": action, "p_data": data or {}}
+            )
+        if response.status_code in (401, 403):
+            raise HTTPException(503, "مجوز دسترسی امن پایگاه داده تنظیم نشده است.")
+        if response.status_code >= 400:
+            raise HTTPException(502, "عملیات پایگاه داده ناموفق بود؛ تنظیمات RPC را بررسی کن.")
+        return response.json()
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(503, "سرویس اعتبارسنجی حساب پنل موقتاً در دسترس نیست.")
-
-async def require_owner(authorization: str | None):
-    user_id = await require_user(authorization)
-    if not PANEL_ADMIN_USER_IDS:
-        raise HTTPException(503, "مالک پنل هنوز در تنظیمات امن سرور تعیین نشده است.")
-    if user_id not in PANEL_ADMIN_USER_IDS:
-        raise HTTPException(403, "فقط مالک پنل اجازه انجام این عملیات را دارد.")
-    return user_id
+        raise HTTPException(503, "ارتباط امن با پایگاه داده برقرار نشد.")
 
 def plain(value: Any):
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -160,7 +195,39 @@ def check_send_rate(user_id: str):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.5.2"}
+    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.6.0"}
+
+panel_login_history: dict[str, list[float]] = defaultdict(list)
+
+class PanelLoginPayload(BaseModel):
+    access_key: str = Field(min_length=20, max_length=256)
+
+@app.post("/api/panel/login")
+async def panel_login(data: PanelLoginPayload, request: Request):
+    if not PANEL_ACCESS_KEY or not PANEL_SESSION_SECRET:
+        raise HTTPException(503, "ورود کلیدی هنوز در تنظیمات امن سرور کامل نشده است.")
+    forwarded = request.headers.get("x-forwarded-for", "")
+    ip = forwarded.split(",", 1)[0].strip() or (request.client.host if request.client else "unknown")
+    now = time.time()
+    recent = [stamp for stamp in panel_login_history[ip] if now - stamp < 600]
+    if len(recent) >= 10:
+        raise HTTPException(429, "تلاش‌های ورود بیش از حد شد؛ ۱۰ دقیقه بعد دوباره تلاش کن.")
+    recent.append(now)
+    panel_login_history[ip] = recent
+    if not hmac.compare_digest(data.access_key, PANEL_ACCESS_KEY):
+        raise HTTPException(401, "کلید ورود نادرست است.")
+    return {"ok": True, "access_token": _issue_panel_token(), "token_type": "bearer",
+            "expires_in": PANEL_SESSION_TTL}
+
+@app.post("/api/panel/data/{action}")
+async def panel_data(action: str, data: dict[str, Any], authorization: str | None = Header(default=None)):
+    await require_owner(authorization)
+    allowed = {"get_preferences", "save_preferences", "get_events", "insert_event",
+               "get_snapshot", "update_snapshot"}
+    if action not in allowed:
+        raise HTTPException(404, "عملیات پنل شناخته نشد.")
+    result = await panel_db_action(action, data)
+    return {"ok": True, "data": result}
 
 @app.post("/api/shad/auth/send-code")
 async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Header(default=None)):
