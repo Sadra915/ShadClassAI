@@ -170,8 +170,12 @@
       $("accessKey").value = "";
       user = { id: "shared-owner" };
       await render();
-    } catch (e) { message("authMsg", friendly(e)); }
-    finally { setBusy("signin", false); }
+    } catch (e) {
+      accessToken = ""; user = null;
+      sessionStorage.removeItem("shadclass_panel_token");
+      show("auth", true); show("app", false); show("logout", false);
+      message("authMsg", friendly(e));
+    } finally { setBusy("signin", false); }
   };
   $("logout").onclick = async () => {
     accessToken = ""; user = null;

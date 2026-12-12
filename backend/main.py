@@ -94,8 +94,7 @@ async def panel_db_action(action: str, data: dict[str, Any] | None = None):
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.post(
                 SUPABASE_URL + "/rest/v1/rpc/panel_admin_action",
-                headers={"apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY,
-                         "Content-Type": "application/json"},
+                headers={"apikey": SUPABASE_KEY, "Content-Type": "application/json"},
                 json={"p_access_key": PANEL_ACCESS_KEY, "p_action": action, "p_data": data or {}}
             )
         if response.status_code in (401, 403):
