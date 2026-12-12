@@ -3,13 +3,19 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827">
 <title>ShadClass AI | پنل مدیریت</title>
-<link rel="stylesheet" href="style.css?v=20261212.5">
+<link rel="stylesheet" href="style.css?v=20261212.6">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js"></script><script defer src="app.js?v=20261212.5"></script>
+<script src="config.js"></script><script defer src="app.js?v=20261212.6"></script>
 </head>
 <body>
 <header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>مدیریت هوشمند گروه‌های شاد</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
 <main>
+<section id="publicPanel" class="panel">
+<h2>پنل عمومی حضور و غیاب</h2>
+<p class="muted">این بخش برای همه قابل مشاهده است؛ عملیات حساس فقط پس از ورود صاحب پنل فعال می‌شود.</p>
+<div id="publicSnapshot" class="events">هنوز اطلاعات مشترکی منتشر نشده است.</div>
+<button id="refreshPublic" class="ghost">به‌روزرسانی وضعیت عمومی</button>
+</section>
 <section id="auth" class="panel auth">
 <h1>ورود به پنل</h1><p class="muted">برای مدیریت گروه‌ها وارد حساب خود شو.</p>
 <label>ایمیل<input id="email" type="email" autocomplete="email" placeholder="name@example.com"></label>
@@ -73,8 +79,11 @@
 <div class="grid">
 <article class="panel">
 <h2>۴. ابزار نظرسنجی</h2>
-<label>شناسه نظرسنجی<input id="pollId" placeholder="شناسه poll"></label>
-<label>شماره گزینه (از صفر)<input id="pollIndex" type="number" min="0" max="50" value="0"></label>
+<button id="shadFindPolls" class="secondary">پیدا کردن نظرسنجی‌های گروه انتخاب‌شده</button>
+<label>نظرسنجی شناسایی‌شده<select id="pollSelect"><option value="">ابتدا جست‌وجو کن</option></select></label>
+<label>گزینه رأی<select id="pollOption"><option value="0">گزینه اول</option></select></label>
+<input id="pollId" type="hidden"><input id="pollIndex" type="hidden" value="0">
+<p id="pollMsg" class="msg" aria-live="polite"></p>
 <div class="actions"><button id="shadPollStatus" class="secondary">وضعیت نظرسنجی</button><button id="shadVote">ثبت رأی با تأیید من</button></div>
 <p class="hint">ثبت رأی فقط با تأیید لحظه‌ای انجام می‌شود و نباید برای اعلام حضور غیرواقعی استفاده شود.</p>
 </article>
