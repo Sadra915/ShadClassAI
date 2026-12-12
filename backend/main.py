@@ -90,7 +90,7 @@ async def messages(payload: MessagesPayload, authorization: str | None = Header(
     await require_user(authorization)
     try:
         with shad_client(payload) as client:
-            result = client.get_messages(payload.group_id, limit=30)
+            result = client.get_messages(payload.group_id)
             return {"ok": True, "messages": plain(result)}
     except HTTPException:
         raise
