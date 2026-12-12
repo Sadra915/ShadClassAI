@@ -23,11 +23,10 @@
   <div class="grid">
     <article class="panel"><h2>تنظیمات گروه</h2>
       <label>شناسه یا لینک گروه شاد<input id="groupId" placeholder="شناسه گروه را وارد کنید"></label>
-      <label class="check"><input id="autoVote" type="checkbox"><span>فعال‌سازی پایش خودکار گروه</span></label>
-      <p class="hint">این گزینه فقط ترجیح شما را ذخیره می‌کند؛ در نسخه فعلی هیچ رأیی در شاد ثبت نمی‌شود و اتصال شاد هنوز تأیید نشده است.</p>
+      <p class="hint">شناسه گروه برای آماده‌سازی اتصال ذخیره می‌شود. در حال حاضر پایش زنده و ارسال رأی فعال نیست.</p>
       <button id="save">ذخیره تنظیمات</button><p id="saveMsg" class="msg"></p>
     </article>
-    <article class="panel"><h2>وضعیت اتصال شاد</h2><div class="bigStatus"><span class="dot"></span><b>متصل نشده</b></div><p class="muted">برای اتصال واقعی باید API مجاز و روش احراز هویت قابل‌تأیید در دسترس باشد. رمز، کد یک‌بارمصرف یا نشست حساب را در این پنل وارد نکنید.</p><div class="divider"></div><h3>امنیت حساب</h3><p class="muted">اطلاعات هر کاربر با سیاست‌های RLS از کاربران دیگر جدا شده است.</p></article>
+    <article class="panel"><h2>وضعیت اتصال شاد</h2><div class="bigStatus"><span class="dot"></span><b>متصل نشده</b></div><p class="muted">اتصال رسمی و قابل‌تأیید برای خواندن نظرسنجی‌های گروه و رأی‌دادن در نظرسنجی موجود تأیید نشده است. اطلاعات ورود، کد یک‌بارمصرف یا نشست حساب را در پنل وارد نکنید.</p><div class="divider"></div><h3>امنیت حساب</h3><p class="muted">اطلاعات هر کاربر با سیاست‌های RLS از کاربران دیگر جدا شده است.</p></article>
   </div>
   <article class="panel history"><h2>رویدادهای حضور</h2><p class="muted">آخرین رویدادهای ثبت‌شده برای حساب شما</p><div id="events" class="events">در حال بارگذاری…</div></article>
 </section>
