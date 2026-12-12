@@ -80,16 +80,17 @@
   async function refreshPublicSnapshot() {
     const target = $("publicSnapshot"); if (!target) return;
     try {
-      const response = await fetch(cfg.shadApiUrl + "/api/public/snapshot", {cache:"no-store"});
-      if (!response.ok) throw new Error();
-      const data = await response.json(); target.replaceChildren();
-      if (!data.updated_at) { target.textContent = "هنوز صاحب پنل نظرسنجی‌ای را منتشر نکرده است."; return; }
-      const head = document.createElement("p");
-      head.textContent = "آخرین بررسی: " + new Date(data.updated_at).toLocaleString("fa-IR") + " · گروه: " + (data.group_title || data.group_id || "نامشخص");
+      const {data, error} = await client.from("public_panel_snapshot")
+        .select("group_title,group_id,polls,updated_at").eq("id",1).maybeSingle();
+      if (error) throw error;
+      target.replaceChildren();
+      if (!data || !data.updated_at) { target.textContent = "هنوز صاحب پنل نظرسنجی‌ای را منتشر نکرده است."; return; }
+      const head=document.createElement("p");
+      head.textContent="آخرین بررسی: "+new Date(data.updated_at).toLocaleString("fa-IR")+" · گروه: "+(data.group_title||data.group_id||"نامشخص");
       target.append(head);
-      if (!data.polls || !data.polls.length) { const empty=document.createElement("p"); empty.textContent="در آخرین بررسی، نظرسنجی فعالی پیدا نشد."; target.append(empty); }
-      else data.polls.forEach(p => { const item=document.createElement("div"); item.className="event"; item.textContent=p.question+" · "+(p.options||[]).join(" / "); target.append(item); });
-    } catch (_) { target.textContent = "وضعیت عمومی بارگذاری نشد؛ بعداً دوباره تلاش کن."; }
+      if(!data.polls||!data.polls.length){const empty=document.createElement("p");empty.textContent="در آخرین بررسی، نظرسنجی فعالی پیدا نشد.";target.append(empty);}
+      else data.polls.forEach(p=>{const item=document.createElement("div");item.className="event";item.textContent=p.question+" · "+(p.options||[]).join(" / ");target.append(item);});
+    } catch (_) { target.textContent="اطلاعات عمومی بارگذاری نشد؛ اتصال دیتابیس را بررسی کن."; }
   }
   $("refreshPublic").onclick = refreshPublicSnapshot;
   function showPolls(polls) {
