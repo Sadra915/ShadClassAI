@@ -110,7 +110,14 @@
     try {
       const group=$("groupId").value.trim(); if(!group) throw new Error("ابتدا گروه را انتخاب کن.");
       const result=await api("/api/shad/polls",{...currentCredentials(),group_id:group});
-      showPolls(result.polls||[]); message("pollMsg",(result.count||0)+" نظرسنجی شناسایی شد.");
+      showPolls(result.polls||[]);
+      const {error: publishError} = await client.from("public_panel_snapshot").update({
+        group_id: group, group_title: group,
+        polls: (result.polls||[]).map(p=>({poll_id:p.poll_id,question:p.question,options:p.options||[]})),
+        updated_at: new Date().toISOString()
+      }).eq("id",1);
+      if(publishError) throw publishError;
+      message("pollMsg",(result.count||0)+" نظرسنجی شناسایی و منتشر شد.");
       await refreshPublicSnapshot();
     } catch(e){message("pollMsg",friendly(e));}
     finally{setBusy("shadFindPolls",false);}
