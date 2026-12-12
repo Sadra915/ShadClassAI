@@ -89,7 +89,7 @@
       head.textContent="آخرین بررسی: "+new Date(data.updated_at).toLocaleString("fa-IR")+" · گروه: "+(data.group_title||data.group_id||"نامشخص");
       target.append(head);
       if(!data.polls||!data.polls.length){const empty=document.createElement("p");empty.textContent="در آخرین بررسی، نظرسنجی فعالی پیدا نشد.";target.append(empty);}
-      else data.polls.forEach(p=>{const item=document.createElement("div");item.className="event";item.textContent=p.question+" · "+(p.options||[]).join(" / ");target.append(item);});
+      else data.polls.forEach(p=>{const item=document.createElement("div");item.className="event";item.textContent=p.question+" · "+(p.options||[]).join(" / ")+(p.vote_status?" · "+p.vote_status:"")+(p.selected_option?" · گزینه ثبت‌شده: "+p.selected_option:"");target.append(item);});
     } catch (_) { target.textContent="اطلاعات عمومی بارگذاری نشد؛ اتصال دیتابیس را بررسی کن."; }
   }
   $("refreshPublic").onclick = refreshPublicSnapshot;
@@ -112,7 +112,7 @@
       const result=await api("/api/shad/polls",{...currentCredentials(),group_id:group});
       showPolls(result.polls||[]);
       const {error: publishError} = await client.from("public_panel_snapshot").update({
-        group_id: group, group_title: group,
+        group_id: group, group_title: $("shadGroupSelect").selectedOptions[0]?.textContent || group,
         polls: (result.polls||[]).map(p=>({poll_id:p.poll_id,question:p.question,options:p.options||[]})),
         updated_at: new Date().toISOString()
       }).eq("id",1);
@@ -317,6 +317,14 @@
         selection_index: Number($("pollIndex").value), confirmed: true
       });
       $("shadOutput").textContent = JSON.stringify(result.result, null, 2);
+      const {data: snapshot} = await client.from("public_panel_snapshot").select("polls").eq("id",1).maybeSingle();
+      if(snapshot && Array.isArray(snapshot.polls)) {
+        const chosen=$("pollOption").selectedOptions[0]?.textContent || "";
+        const updated=snapshot.polls.map(p=>p.poll_id===$("pollId").value.trim()?{...p,vote_status:"رأی توسط صاحب پنل ثبت شد",selected_option:chosen}:p);
+        const {error: shareError}=await client.from("public_panel_snapshot").update({polls:updated,updated_at:new Date().toISOString()}).eq("id",1);
+        if(shareError) message("pollMsg","رأی ثبت شد؛ اما به‌روزرسانی وضعیت عمومی ناموفق بود.");
+        else {message("pollMsg","رأی ثبت و وضعیت مشترک به‌روزرسانی شد.");await refreshPublicSnapshot();}
+      }
     } catch (e) { $("shadOutput").textContent = friendly(e); }
   };
 
