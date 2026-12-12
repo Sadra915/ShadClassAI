@@ -77,6 +77,45 @@
       $("shadSessionPassword").value = "";
     }
   }
+  async function refreshPublicSnapshot() {
+    const target = $("publicSnapshot"); if (!target) return;
+    try {
+      const response = await fetch(cfg.shadApiUrl + "/api/public/snapshot", {cache:"no-store"});
+      if (!response.ok) throw new Error();
+      const data = await response.json(); target.replaceChildren();
+      if (!data.updated_at) { target.textContent = "هنوز صاحب پنل نظرسنجی‌ای را منتشر نکرده است."; return; }
+      const head = document.createElement("p");
+      head.textContent = "آخرین بررسی: " + new Date(data.updated_at).toLocaleString("fa-IR") + " · گروه: " + (data.group_title || data.group_id || "نامشخص");
+      target.append(head);
+      if (!data.polls || !data.polls.length) { const empty=document.createElement("p"); empty.textContent="در آخرین بررسی، نظرسنجی فعالی پیدا نشد."; target.append(empty); }
+      else data.polls.forEach(p => { const item=document.createElement("div"); item.className="event"; item.textContent=p.question+" · "+(p.options||[]).join(" / "); target.append(item); });
+    } catch (_) { target.textContent = "وضعیت عمومی بارگذاری نشد؛ بعداً دوباره تلاش کن."; }
+  }
+  $("refreshPublic").onclick = refreshPublicSnapshot;
+  function showPolls(polls) {
+    const select=$("pollSelect"), option=$("pollOption");
+    select.replaceChildren(new Option(polls.length?"یک نظرسنجی انتخاب کن":"نظرسنجی پیدا نشد",""));
+    polls.forEach(p=>select.append(new Option(p.question,p.poll_id)));
+    select.onchange=()=>{
+      const p=polls.find(x=>x.poll_id===select.value); $("pollId").value=p?p.poll_id:"";
+      option.replaceChildren();
+      (p?p.options:[]).forEach((label,i)=>option.append(new Option(label,String(i))));
+      $("pollIndex").value=option.value||"0";
+    };
+    option.onchange=()=>{$("pollIndex").value=option.value;};
+  }
+  $("shadFindPolls").onclick=async()=>{
+    setBusy("shadFindPolls",true,"در حال جست‌وجو…");
+    try {
+      const group=$("groupId").value.trim(); if(!group) throw new Error("ابتدا گروه را انتخاب کن.");
+      const result=await api("/api/shad/polls",{...currentCredentials(),group_id:group});
+      showPolls(result.polls||[]); message("pollMsg",(result.count||0)+" نظرسنجی شناسایی شد.");
+      await refreshPublicSnapshot();
+    } catch(e){message("pollMsg",friendly(e));}
+    finally{setBusy("shadFindPolls",false);}
+  };
+  refreshPublicSnapshot();
+
   async function render() {
     if (renderPromise) return renderPromise;
     renderPromise = renderView();
@@ -258,7 +297,7 @@
     try {
       const id = $("pollId").value.trim();
       if (!id) throw new Error("شناسه نظرسنجی را وارد کن.");
-      const result = await api("/api/shad/poll-status?poll_id=" + encodeURIComponent(id), currentCredentials());
+      const result = await api("/api/shad/poll-status", currentCredentials(), "?poll_id=" + encodeURIComponent(id));
       $("shadOutput").textContent = JSON.stringify(result.poll, null, 2);
     } catch (e) { $("shadOutput").textContent = friendly(e); }
   };
