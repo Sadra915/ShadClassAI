@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: shadclass-panel
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: ./dashboard
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
