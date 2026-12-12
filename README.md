@@ -1,30 +1,36 @@
 # ShadClass AI
 
-A minimal Persian-language attendance assistant dashboard for Shad groups.
+پنل فارسی برای مدیریت گروه‌های شاد، ارسال پیام فوری/زمان‌بندی‌شده و مشاهده رویدادهای حضور.
 
-## Current capabilities
-- Supabase email/password sign-up and sign-in.
-- Per-user selected Shad group and monitoring preference.
-- Per-user attendance event history.
-- Row-level security keeps student data isolated.
-- Responsive, lightweight web panel.
+## قابلیت‌ها
+- ورود و ثبت‌نام پنل با Supabase Auth.
+- اتصال حساب شاد از طریق کد تأیید یا StringSession رمزگذاری‌شده.
+- نمایش گروه‌های حساب شاد و انتخاب گروه مقصد.
+- دریافت پیام‌های اخیر گروه.
+- ارسال پیام فوری و زمان‌بندی‌شده با قابلیت زمان‌بندی خود شاد.
+- قالب‌های آماده پیام و رویدادهای حضور.
+- محدودیت نرخ ارسال و تأیید صریح پیش از ارسال.
+- نشست شاد فقط به‌صورت StringSession رمزگذاری‌شده در مرورگر ذخیره می‌شود؛ رمز رمزگشایی ذخیره نمی‌شود.
 
-## Shad integration status
-No official, publicly verifiable Shad API for reading group polls and voting in existing polls has been confirmed. The dashboard therefore does not pretend to be connected. The adapter boundary is documented in `docs/shad-integration.md`; implement it only after an authorized API and its authentication flow are verified.
+## معماری
+- Frontend: `dashboard/` روی Render Static Site.
+- Backend: FastAPI در `backend/main.py` روی Render Web Service.
+- Shad client: کتابخانه غیررسمی `maxrubika==1.22.1`.
+- Supabase Auth برای احراز هویت کاربران پنل.
 
-## Attendance integrity
-A configured automation preference is not proof of physical attendance. Do not use the system to misrepresent attendance or bypass a school's attendance controls. The current dashboard stores preferences and events; it does not cast votes.
+## متغیرهای محیطی backend
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `PANEL_ORIGIN=https://shadclass-panel.onrender.com`
 
-## Setup
-1. Open `dashboard/index.html` through a static host.
-2. Configure Supabase Auth email/password in the Supabase project.
-3. The public publishable key and project URL are configured in `dashboard/config.js`.
-4. Deploy the static site from the `dashboard` directory.
+هیچ کلید service_role، رمز اصلی حساب شاد، OTP یا نشست خامی را در GitHub قرار نده.
 
-Never put a Supabase service-role key, Shad password, OTP, or session token in frontend code.
+## محدودیت‌ها
+API شاد رسمی و تضمین‌شده نیست؛ رفتار کتابخانه و سرویس می‌تواند تغییر کند. OTP از طریق سرور احراز می‌شود و challenge فقط در حافظه موقت نگهداری می‌شود. در حال حاضر بعد از restart شدن سرویس، درخواست OTP نیمه‌کاره باید از نو انجام شود.
+ارسال پیام تنها برای گروه انتخاب‌شده، با تأیید لحظه‌ای و سقف ۵ پیام در دقیقه فعال است. این ابزار برای پیام‌رسانی موردی/اطلاع‌رسانی مجاز است، نه اسپم یا ارسال انبوه ناخواسته.
+برای ثبت حضور، رأی باید با تأیید کاربر و مطابق حضور واقعی او انجام شود.
 
-## Deployment
-- Render static site: `https://shadclass-panel.onrender.com`
-- Production source: `main` branch, published from the `dashboard/` directory.
-- Git commits to `main` are configured to trigger automatic deployment on Render.
-- After a deployment, verify the live site before announcing the release.
+## لینک‌ها
+- پنل: https://shadclass-panel.onrender.com
+- سلامت بک‌اند: https://shadclass-shad-adapter.onrender.com/health
+- مخزن: https://github.com/Sadra915/ShadClassAI
