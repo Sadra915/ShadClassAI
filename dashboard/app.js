@@ -12,12 +12,12 @@
   const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
     auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true, flowType: "pkce" }
   });
-  const OWNER_EMAILS = new Set(["sdratyrgryan@gmail.com", "mohammadrezasoleymani1387@gmail.com"]);
-  let user = null, recovery = false, shadSession = "", shadPassword = "", shadChallenge = "", renderPromise = null;
+  const OWNER_EMAILS = new Set(["sdratyhshsrgryan@gmail.com", "mohammadrezasoleymani1387@gmail.com"]);
+  let user = null, shadSession = "", shadPassword = "", shadChallenge = "", renderPromise = null;
 
   function friendly(error) {
     const m = error && error.message ? error.message : String(error || "خطای ناشناخته");
-    if (/invalid login|invalid credentials/i.test(m)) return "ایمیل یا رمز عبور پنل اشتباه است.";
+    if (/invalid login|invalid credentials|otp_expired|token has expired/i.test(m)) return "لینک ورود نامعتبر یا منقضی شده است؛ دوباره لینک ورود بگیر.";
     if (/email not confirmed/i.test(m)) return "تأیید ایمیل هنوز در تنظیمات Auth پروژه غیرفعال نشده است؛ تنظیمات Supabase را بررسی کن.";
     if (/rate limit|too many requests/i.test(m)) return "درخواست‌ها زیاد شده؛ کمی بعد دوباره تلاش کن.";
     if (/redirect/i.test(m)) return "آدرس بازگشت در تنظیمات Supabase مجاز نیست.";
@@ -140,7 +140,7 @@
       await client.auth.signOut(); user = null;
       message("authMsg", "این ایمیل در فهرست دو مالک مجاز پروژه نیست.");
     }
-    show("auth", !user); show("app", !!user); show("logout", !!user); show("recovery", recovery);
+    show("auth", !user); show("app", !!user); show("logout", !!user);
     if (!user) return;
     $("userEmail").textContent = user.email || "";
     const { data: pref, error: prefError } = await client.from("attendance_preferences")
@@ -163,30 +163,20 @@
   }
 
   $("signin").onclick = async () => {
-    setBusy("signin", true, "در حال ورود…"); message("authMsg", "");
+    setBusy("signin", true, "در حال ارسال لینک…"); message("authMsg", "");
     try {
       const email = $("email").value.trim().toLowerCase();
       if (!OWNER_EMAILS.has(email)) throw new Error("فقط دو ایمیل مالک پروژه اجازه ورود دارند.");
-      const { error } = await client.auth.signInWithPassword({ email, password: $("password").value });
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname }
+      });
       if (error) throw error;
-      await render();
+      message("authMsg", "لینک ورود یک‌بارمصرف به ایمیل مالک ارسال شد. صندوق ورودی و پوشه Spam را بررسی کن.");
     } catch (e) { message("authMsg", friendly(e)); }
     finally { setBusy("signin", false); }
   };
-  $("forgot").onclick = async () => {
-    const email = $("email").value.trim();
-    if (!email) { message("authMsg", "ایمیل حساب را وارد کن."); return; }
-    const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    message("authMsg", error ? friendly(error) : "لینک بازیابی رمز ارسال شد؛ ایمیل را بررسی کن.");
-  };
-  $("setPassword").onclick = async () => {
-    const password = $("newPassword").value;
-    if (password.length < 8) { message("recoveryMsg", "رمز جدید باید حداقل ۸ کاراکتر باشد."); return; }
-    const { error } = await client.auth.updateUser({ password });
-    message("recoveryMsg", error ? friendly(error) : "رمز با موفقیت تغییر کرد.");
-    if (!error) { recovery = false; await render(); }
-  };
-  $("logout").onclick = async () => { await client.auth.signOut(); user = null; recovery = false; await render(); };
+  $("logout").onclick = async () => { await client.auth.signOut(); user = null; await render(); };
   $("save").onclick = async () => {
     if (!user) return;
     const group = $("groupId").value.trim();
@@ -331,13 +321,12 @@
   };
 
   client.auth.onAuthStateChange((event, session) => {
-    if (event === "PASSWORD_RECOVERY") { recovery = true; show("recovery", true); }
     if (session) {
       if (!OWNER_EMAILS.has((session.user.email || "").toLowerCase())) { client.auth.signOut(); return; }
       user = session.user; show("auth", false); show("app", true); show("logout", true);
       setTimeout(() => render().catch((e) => message("saveMsg", friendly(e))), 0);
     } else if (event === "SIGNED_OUT") {
-      user = null; recovery = false; show("recovery", false); show("auth", true); show("app", false); show("logout", false);
+      user = null; show("auth", true); show("app", false); show("logout", false);
     }
   });
   const hash = new URLSearchParams(location.hash.slice(1));
