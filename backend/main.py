@@ -159,7 +159,7 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
     # Expire old login attempts and close their temporary clients.
     for key, old in list(pending_auth.items()):
         if time.time()-old["created"]>600:
-            try: old["client"].disconnect()
+            try: await run_in_threadpool(old["client"].disconnect)
             except Exception: pass
             pending_auth.pop(key,None)
     challenge_id=uuid.uuid4().hex
@@ -178,22 +178,22 @@ async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Hea
         if phone.startswith("0"): phone = "98" + phone[1:]
         elif phone.startswith("9") and not phone.startswith("98"): phone = "98" + phone
         if not re.fullmatch(r"\d{7,15}", phone):
-            try: client.disconnect()
+            try: await run_in_threadpool(client.disconnect)
             except Exception: pass
             raise HTTPException(400, "شماره تلفن معتبر نیست؛ با کد کشور وارد کن، مثل 98912…")
         result=await run_in_threadpool(lambda: client.send_code(phone, pass_key=data.pass_key or None))
         status = getattr(result, "status", None) if not isinstance(result, dict) else result.get("status")
         if status == "SendPassKey":
-            try: client.disconnect()
+            try: await run_in_threadpool(client.disconnect)
             except Exception: pass
             raise HTTPException(400, "این حساب رمز دومرحله‌ای می‌خواهد؛ رمز دومرحله‌ای را وارد کن و دوباره درخواست کد بده.")
         if status != "OK":
-            try: client.disconnect()
+            try: await run_in_threadpool(client.disconnect)
             except Exception: pass
             raise HTTPException(502, "شاد درخواست کد را نپذیرفت: " + str(status or "پاسخ نامشخص")[:80])
         code_hash = getattr(result, "phone_code_hash", None) if not isinstance(result, dict) else result.get("phone_code_hash")
         if not code_hash:
-            try: client.disconnect()
+            try: await run_in_threadpool(client.disconnect)
             except Exception: pass
             raise HTTPException(502, "شاد کد را فرستاد اما phone_code_hash برنگرداند.")
         # MAXRubika generates the RSA key pair locally after sendCode.
@@ -220,7 +220,7 @@ async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = 
     challenge["attempts"] += 1
     if challenge["attempts"] > 5:
         pending_auth.pop(data.challenge_id,None)
-        try: challenge["client"].disconnect()
+        try: await run_in_threadpool(challenge["client"].disconnect)
         except Exception: pass
         raise HTTPException(429, "تعداد تلاش کد بیش از حد شد؛ دوباره درخواست کد بده.")
     client=challenge["client"]
@@ -252,7 +252,7 @@ async def shad_verify_code(data: VerifyCodePayload, authorization: str | None = 
         me = await run_in_threadpool(lambda: plain(client.get_me()))
         session_string = await run_in_threadpool(lambda: client.get_string_session(password=data.session_password))
         pending_auth.pop(data.challenge_id,None)
-        try: client.disconnect()
+        try: await run_in_threadpool(client.disconnect)
         except Exception: pass
         return {"ok":True,"string_session":session_string,"me":me,"message":"اتصال حساب شاد موفق بود."}
     except HTTPException:
