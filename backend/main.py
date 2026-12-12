@@ -12,7 +12,7 @@ SUPABASE_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
 PANEL_ORIGIN = os.getenv("PANEL_ORIGIN", "https://shadclass-panel.onrender.com")
 PANEL_ADMIN_USER_IDS = {value.strip() for value in os.getenv("PANEL_ADMIN_USER_IDS", os.getenv("PANEL_OWNER_USER_ID", "")).split(",") if value.strip()}
 public_snapshot: dict[str, Any] = {"updated_at": None, "group_title": None, "group_id": None, "polls": []}
-app = FastAPI(title="ShadClass Shad Adapter", version="0.5.1")
+app = FastAPI(title="ShadClass Shad Adapter", version="0.5.2")
 app.add_middleware(CORSMiddleware, allow_origins=[PANEL_ORIGIN], allow_credentials=False,
                    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
 
@@ -160,7 +160,7 @@ def check_send_rate(user_id: str):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.5.1"}
+    return {"ok": True, "service":"shadclass-shad-adapter", "version":"0.5.2"}
 
 @app.post("/api/shad/auth/send-code")
 async def shad_send_code(data: PhoneCodePayload, authorization: str | None = Header(default=None)):
@@ -275,7 +275,7 @@ async def shad_connect(data: SessionPayload, authorization: str | None = Header(
     await require_owner(authorization)
     def operation(client):
         me=plain(client.get_me())
-        chats=plain(client.get_chats(show_chat_guids=True))
+        chats=plain(client.get_chats(show_chat_guids=True, all_pages=True))
         return {"me":me,"chats":extract_groups(chats)}
     result=await run_in_threadpool(with_shad,data,operation)
     return {"ok":True,"me":result["me"],"chats":result["chats"],"count":len(result["chats"])}
@@ -283,7 +283,7 @@ async def shad_connect(data: SessionPayload, authorization: str | None = Header(
 @app.post("/api/shad/chats")
 async def shad_chats(data: SessionPayload, authorization: str | None = Header(default=None)):
     await require_owner(authorization)
-    chats=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_chats(show_chat_guids=True)))
+    chats=await run_in_threadpool(with_shad,data,lambda c: plain(c.get_chats(show_chat_guids=True, all_pages=True)))
     groups=extract_groups(chats)
     return {"ok":True,"chats":groups,"count":len(groups)}
 
@@ -363,7 +363,7 @@ async def shad_polls(data: MessagesPayload, authorization: str | None = Header(d
     if not re.fullmatch(r"g0[A-Za-z0-9]{30}", data.group_id):
         raise HTTPException(400, "شناسه گروه معتبر نیست.")
     raw = await run_in_threadpool(with_shad, data,
-        lambda c: c.get_messages(data.group_id, types="poll"))
+        lambda c: c.get_messages(data.group_id))
     polls = extract_polls(raw)
     public_snapshot.update({
         "updated_at": datetime.now(timezone.utc).isoformat(),
