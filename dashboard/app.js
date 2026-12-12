@@ -29,7 +29,22 @@
  $("setPassword").onclick=async()=>{const p=$("newPassword").value;if(p.length<8){message("recoveryMsg","رمز جدید باید حداقل ۸ کاراکتر باشد.");return}const {error}=await client.auth.updateUser({password:p});message("recoveryMsg",error?friendly(error):"رمز با موفقیت تغییر کرد.");if(!error){recovery=false;$("newPassword").value="";await render()}};
  $("logout").onclick=async()=>{await client.auth.signOut();user=null;recovery=false;await render()};
  $("save").onclick=async()=>{if(!user)return;const group=$("groupId").value.trim();if(group.length>200){message("saveMsg","شناسه گروه بیش از حد طولانی است.");return}const {error}=await client.from("attendance_preferences").upsert({user_id:user.id,group_id:group||null,auto_vote_enabled:false,shad_connection_status:"disconnected",updated_at:new Date().toISOString()},{onConflict:"user_id"});message("saveMsg",error? "ذخیره نشد: "+friendly(error):"تنظیمات ذخیره شد.")};
- client.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){recovery=true;show("recovery",true)}if(session){user=session.user;show("auth",false);show("app",true);show("logout",true);setTimeout(()=>render().catch(e=>message("saveMsg",friendly(e))),0)}else if(event==="SIGNED_OUT"){user=null;recovery=false;show("recovery",false);show("auth",true);show("app",false);show("logout",false)}});
+
+ let shadSession="",shadSessionPassword="";
+ const shadOut=(v)=>{const el=$("shadOutput");if(el)el.textContent=typeof v==="string"?v:JSON.stringify(v,null,2)};
+ const shadPayload=()=>({string_session:shadSession,password:shadSessionPassword});
+ async function shadCall(path,extra={}){
+  if(!shadSession||!shadSessionPassword)throw new Error("ابتدا نشست شاد را وارد و اتصال را برقرار کن.");
+  const {data:{session}}=await client.auth.getSession();if(!session?.access_token)throw new Error("نشست پنل معتبر نیست؛ دوباره وارد شو.");
+  const response=await fetch(cfg.shadApiUrl+path,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token},body:JSON.stringify({...shadPayload(),...extra})});
+  const data=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(data.detail||"خطای اتصال شاد");return data;
+ }
+ $("shadConnect").onclick=async()=>{shadSession=$("shadSession").value.trim();shadSessionPassword=$("shadSessionPassword").value;if(!shadSession||!shadSessionPassword){shadOut("String Session و رمز آن را وارد کن.");return}shadOut("در حال اتصال به شاد و دریافت گروه‌ها…");try{const data=await shadCall("/api/shad/chats");shadOut(data.chats)}catch(e){shadOut("خطا: "+e.message)}};
+ $("shadDisconnect").onclick=()=>{shadSession="";shadSessionPassword="";$("shadSession").value="";$("shadSessionPassword").value="";shadOut("نشست از حافظه صفحه پاک شد.")};
+ $("shadMessages").onclick=async()=>{try{const group=$("groupId").value.trim();const data=await shadCall("/api/shad/messages",{group_id:group});shadOut(data.messages)}catch(e){shadOut("خطا: "+e.message)}};
+ $("shadPollStatus").onclick=async()=>{try{const id=$("pollId").value.trim();const {data:{session}}=await client.auth.getSession();const response=await fetch(cfg.shadApiUrl+"/api/shad/poll-status?poll_id="+encodeURIComponent(id),{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token},body:JSON.stringify(shadPayload())});const data=await response.json();if(!response.ok)throw new Error(data.detail||"خطا");shadOut(data.poll)}catch(e){shadOut("خطا: "+e.message)}};
+ $("shadVote").onclick=async()=>{if(!confirm("آیا مطمئنی می‌خواهی از حساب شاد خودت در این نظرسنجی رأی ثبت کنی؟"))return;try{const data=await shadCall("/api/shad/vote",{poll_id:$("pollId").value.trim(),selection_index:Number($("pollIndex").value),confirmed:true});shadOut(data.result)}catch(e){shadOut("خطا: "+e.message)}};
+\n client.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){recovery=true;show("recovery",true)}if(session){user=session.user;show("auth",false);show("app",true);show("logout",true);setTimeout(()=>render().catch(e=>message("saveMsg",friendly(e))),0)}else if(event==="SIGNED_OUT"){user=null;recovery=false;show("recovery",false);show("auth",true);show("app",false);show("logout",false)}});
  const hash=new URLSearchParams(location.hash.slice(1));if(hash.get("error_description"))message("authMsg",decodeURIComponent(hash.get("error_description").replace(/\+/g," ")));
  render().catch(e=>message("authMsg",friendly(e)));
 })();
