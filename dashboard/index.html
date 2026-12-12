@@ -2,8 +2,8 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827">
-<title>ShadClass AI | پنل مدیریت</title><link rel="stylesheet" href="style.css?v=20261212.2">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script defer src="app.js?v=20261212.2"></script>
+<title>ShadClass AI | پنل مدیریت</title><link rel="stylesheet" href="style.css?v=20261212.3">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script defer src="app.js?v=20261212.3"></script>
 </head><body>
 <header><div class="brand"><span class="logo">S</span><div><b>ShadClass AI</b><small>پنل مدیریت کلاس</small></div></div><button id="logout" class="ghost hidden">خروج</button></header>
 <main>
@@ -19,6 +19,7 @@
 <label>String Session شاد<input id="shadSession" type="password" autocomplete="off" placeholder="نشست رمزگذاری‌شده شاد"></label>
 <label>رمز String Session<input id="shadSessionPassword" type="password" autocomplete="off" placeholder="رمز نشست"></label>
 <div class="actions"><button id="shadConnect">اتصال و دریافت گروه‌ها</button><button id="shadDisconnect" class="ghost">پاک‌کردن نشست</button></div>
+<label>انتخاب گروه از فهرست حساب شاد<select id="shadGroupSelect"><option value="">ابتدا به شاد وصل شو</option></select></label>
 <p class="hint">نشست فقط در حافظه همین صفحه می‌ماند و در دیتابیس یا localStorage ذخیره نمی‌شود. برای تست از حساب آزمایشی استفاده کن.</p>
 <div class="divider"></div><h3>گروه انتخاب‌شده</h3>
 <div class="actions"><button id="shadMessages" class="secondary">دریافت پیام‌های گروه</button></div>
